@@ -1,0 +1,113 @@
+# Waydroid: Android 17 (WayDroid-ATV) with Google Play
+
+**Status:** ✅ Works with SELinux enforcing. Touch, audio, network and Play all work; the camera doesn't (not pursued).
+
+I moved Waydroid from the official Android 13 image (LineageOS 20 GApps) to the community
+[WayDroid-ATV](https://github.com/WayDroid-ATV/waydroid-builds) tablet build **20261017: LineageOS 24.0,
+Android 17, GApps** (not their separate Android TV repo). Waydroid 1.6.3 from the Fedora repos, stock kernel
+(its Rust binder works), GNOME 51 on Wayland.
+
+## Why it wasn't smooth (and what a newer Android doesn't fix)
+The GPU was already used on Android 13: SurfaceFlinger reported
+`GLES: Intel, Mesa Intel(R) UHD Graphics 615 (AML-KBL), OpenGL ES 3.2`, and `libgallium_dri.so` (iris) was
+loaded in `surfaceflinger`. There was no llvmpipe/SwiftShader and no "Skipped frames". The
+`MESA-LOADER: failed to retrieve device information` warnings in logcat are harmless.
+The limit is the **2-core Pentium**: a minute after boot the CPU was 88% busy (Play Services, Play Store, the
+Google app, Facebook, Chrome all starting at once). Android 17 is not lighter than 13; the tuning below helps more.
+
+Check it yourself:
+```sh
+sudo waydroid shell -- sh -c 'dumpsys SurfaceFlinger | grep -m1 ^GLES; grep -o "[a-z_]*dri[a-z_]*\.so" /proc/$(pidof surfaceflinger)/maps | sort -u'
+```
+
+## Install
+Why Android 17 and not 16: the Android 16 OTA channel (`a16-qpr2`) still serves 20260717, which has a
+hwcomposer crash loop on Intel iGPUs ([#37](https://github.com/WayDroid-ATV/waydroid-builds/issues/37),
+[#49](https://github.com/WayDroid-ATV/waydroid-builds/issues/49)); the fix only exists as an unofficial test build.
+The Android 17 release also fixes crashes on non-wlroots compositors (GNOME).
+
+```sh
+bash fixes/waydroid/install.sh          # dnf install, SELinux module, waydroid init -f with their OTA server
+# start "Waydroid" from the app grid, wait for the first boot, then:
+bash fixes/waydroid/tune-android.sh
+```
+`install.sh` uses WayDroid-ATV's documented method (`waydroid init -f -c …/a17-qpr0/system -v …/a17-qpr0/vendor
+-r lineage -s GAPPS`); it doesn't mirror their images. Upgrading in place from Android 13 isn't recommended by
+them, so this is a **fresh start**: apps reinstall from Play, app data that isn't synced to Google is lost.
+Back up `~/.local/share/waydroid` and `/var/lib/waydroid` first if you want to roll back
+(`cp -a --reflink=auto` on btrfs takes no extra space).
+
+## SELinux boot loop (Fedora, Enforcing)
+**Symptom:** the first boot never finishes (stuck at the LineageOS boot animation,
+[#52](https://github.com/WayDroid-ATV/waydroid-builds/issues/52)). `sudo ausearch -m avc -ts recent` shows
+thousands of `avc: denied { call } … scontext=system_u:system_r:spc_t:s0 tcontext=system_u:system_r:container_runtime_t:s0 tclass=binder`.
+
+**Cause:** on these images, Android services started from `/apex` end up in the `spc_t` domain, while
+servicemanager runs as `container_runtime_t`. Fedora's policy doesn't allow binder IPC between the two, so every
+service aborts and restarts.
+
+**Fix:** with `setenforce 0` (temporary) it booted in 46 s, and the only boot-relevant denials it logged were
+binder `call`/`transfer` both ways between those two types. The module
+[`waydroid_atv_binder.cil`](../fixes/waydroid/waydroid_atv_binder.cil) allows exactly that and nothing else:
+```sh
+sudo semodule -i fixes/waydroid/waydroid_atv_binder.cil     # install.sh does this
+sudo semodule -r waydroid_atv_binder                       # undo
+```
+With it, Android 17 boots in about 27 s with SELinux **Enforcing**, with no denials afterwards, also after a reboot.
+
+## Tuning for 2 cores (`tune-android.sh`)
+| Setting | Why | Undo (inside `sudo waydroid shell`) |
+|---|---|---|
+| Animations 0.5× (window, transition, animator) | feels faster, less work per transition | `settings put global <key> 1.0` |
+| `device_config activity_manager max_cached_processes 16` (default 1024) | fewer background apps kept alive | `device_config delete activity_manager max_cached_processes` |
+| Media volume 15/15 | see Audio below | volume keys in Android |
+
+Kept as is: `suspend_action = freeze` in `/var/lib/waydroid/waydroid.cfg` (the whole container is frozen while no
+Waydroid window is open, so it uses no CPU), full-UI mode (not multi-window), native 1920×1240 rendering
+(a lower resolution blurs and the GPU isn't the bottleneck).
+
+Tried and dropped: Android's cached-app freezer (`settings put global cached_apps_freezer enabled`): Android
+logs `Freezer disabled` because the LXC container has no per-app cgroups (`/sys/fs/cgroup/uid_*`).
+
+Gotchas:
+- Android writes settings to disk asynchronously. Stopping Waydroid right after `settings put` loses them, so
+  the script waits 10 s.
+- `sudo waydroid shell` hangs while the container is frozen (no window open): `sudo waydroid container unfreeze` first.
+- The **Waydroid** launcher starts the container on demand via D-Bus (`id.waydro.Container`), so
+  `waydroid-container.service` doesn't need to be enabled.
+
+## Audio: "no sound"
+Android's audio reached PipeWire and the speaker (checked with `parec` on the stream and on the sink monitor), but a
+test beep peaked at only 1049/32767 (about −30 dBFS): Android's media volume (8/15) scales the samples before
+they're sent. At 15/15 the same beep peaked at 18767. Keep Android at max and use the Surface volume rocker /
+GNOME slider.
+
+## Touch gestures vs TouchUp
+With the [TouchUp](https://github.com/mityax/gnome-extension-touchup) gesture navigation bar enabled, a swipe up
+from the bottom edge inside Waydroid went to GNOME (and revealed Dash to Dock) instead of being Android's home
+gesture. TouchUp's bottom strip captures touches on the whole stage before any window sees them.
+
+**Fix:** [`fixes/touchup/waydroid-bottom-edge.patch`](../fixes/touchup/waydroid-bottom-edge.patch): if a touch
+starts inside the focused window and its app id is `Waydroid` (or `waydroid.<package>` in multi-window mode),
+the navigation bar leaves it alone. The Dash to Dock integration hangs off the same gesture, so it's skipped too.
+Everywhere else the bottom swipe works as before.
+```sh
+bash fixes/touchup/apply.sh      # applies the local TouchUp patches that are still needed; then log out and in
+```
+
+Left as is: the Waydroid window is maximized, so GNOME's top bar stays above it. A swipe that starts on the top bar
+belongs to GNOME; start it just below the bar for Android's notification shade. Ways back to GNOME:
+**three-finger swipe up** (GNOME's own gesture, works over Android), a tap on the top bar, or Super / Alt+Tab.
+
+## Google Play certification
+Read the GSF ID with root (newer Play Services keep it in GMS's database, not GSF's):
+```sh
+sudo waydroid shell -- sqlite3 /data/data/com.google.android.gms/databases/gservices.db \
+  "select value from main where name='android_id';"
+```
+Submit the decimal number at <https://www.google.com/android/uncertified>. It can take a while; clearing Play
+Store and Play Services data afterwards helps. Apps that use strict Play Integrity checks (banking, some streaming
+apps) may still refuse on a custom build. That's expected and not fixable here.
+
+## Not working
+- **Camera:** doesn't work in Android. Not pursued (the cameras are limited on Linux too, see [cameras](cameras.md)).

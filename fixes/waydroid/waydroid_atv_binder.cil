@@ -1,0 +1,5 @@
+; WayDroid-ATV A17 on Fedora: Android services started from /apex run as spc_t,
+; servicemanager runs as container_runtime_t. Allow only binder IPC between them.
+; Remove with: sudo semodule -r waydroid_atv_binder
+(allow spc_t container_runtime_t (binder (call transfer)))
+(allow container_runtime_t spc_t (binder (call transfer)))

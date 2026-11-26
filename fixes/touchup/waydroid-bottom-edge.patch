@@ -1,0 +1,39 @@
+--- a/features/navigationBar/widgets/gestureNavigationBar.js
++++ b/features/navigationBar/widgets/gestureNavigationBar.js
+@@ -243,6 +243,11 @@
+         }
+         // If we're not yet during a gesture, only capture sequences that start on the navigation bar area:
+         const [x, y] = event.get_coords();
++        // LOCAL PATCH (waydroid): let Android get its own bottom-edge gestures (home/recents) when a touch starts
++        // inside the focused Waydroid window (app_id "Waydroid" or "waydroid.<pkg>"). Original: *.orig-waydroid
++        if (_isInsideFocusedWaydroidWindow(x, y)) {
++            return false;
++        }
+         const monitorRect = this._getMonitorRect(x, y);
+         return y > monitorRect.y + monitorRect.height - this._edgeThreshold;
+     }
+@@ -326,6 +331,24 @@
+     }
+ }
+ /**
++ * LOCAL PATCH (waydroid): true if (x, y) lies inside the focused window and that window belongs to Waydroid.
++ */
++function _isInsideFocusedWaydroidWindow(x, y) {
++    try {
++        const win = global.display.get_focus_window();
++        if (!win)
++            return false;
++        const appId = win.get_wm_class() ?? win.get_gtk_application_id() ?? '';
++        if (!/^waydroid(\.|$)/i.test(appId))
++            return false;
++        const r = win.get_frame_rect();
++        return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
++    }
++    catch (e) {
++        return false;
++    }
++}
++/**
+  * An actor that is invisible to events, i.e. passes them through to any actors below, in the given
+  * [passthroughRegion] while intercepting all events outside of it.
+  *

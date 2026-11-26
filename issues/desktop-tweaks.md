@@ -43,10 +43,12 @@ Things learned while building it:
   `_show()`/`_hide()` to `showDock()`/`hideDock()`. Reported upstream
   ([mityax/gnome-extension-touchup#39](https://github.com/mityax/gnome-extension-touchup/issues/39)).
   Local fix: [`fixes/touchup/dash-to-dock-v110.patch`](../fixes/touchup/dash-to-dock-v110.patch) (also keeps
-  the dock up 4 s instead of 2 and lets Dash to Dock decide when to hide it). A TouchUp update undoes it.
+  the dock up 4 s instead of 2 and lets Dash to Dock decide when to hide it). **Fixed upstream in TouchUp
+  1.7.2** (#39 closed 2026-11-17, same approach), so the patch is only needed on 1.7.1.
+  [`fixes/touchup/apply.sh`](../fixes/touchup/apply.sh) applies whichever local TouchUp patches are still needed
+  (this one only on 1.7.1, plus the [Waydroid bottom-edge patch](waydroid-android.md#touch-gestures-vs-touchup)):
   ```sh
-  cd ~/.local/share/gnome-shell/extensions/touchup@mityax
-  git apply /path/to/surface-go3-fedora/fixes/touchup/dash-to-dock-v110.patch   # works outside a git repo too
+  bash fixes/touchup/apply.sh
   ```
   Log out and back in afterwards.
 - Tried **Dash2Dock Animated** (dash2dock-lite). It needed `"51"` added to its metadata, plus a local patch:

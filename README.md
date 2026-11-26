@@ -42,6 +42,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 | [On-Screen Touchpad extension: GNOME 51 port + grabbed the Type Cover touchpad](issues/onscreen-touchpad.md) | ✅ patch |
 | [On-screen keyboard (Tabula OSK), dock + TouchUp gestures, power tweaks](issues/desktop-tweaks.md) | ✅ patch |
 | [Chrome loses profile sign-in (oo7 secret service)](issues/chrome-signin-keyring.md) | ✅ autologin off |
+| [Waydroid Android 17 (WayDroid-ATV) + Play: SELinux boot loop, no sound, TouchUp swipes](issues/waydroid-android.md) | ✅ SELinux module + patch |
 
 ## Fix files
 ```
@@ -51,8 +52,9 @@ fixes/
 ├── volume-rocker/                          intel-hid hold-repeat patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
-├── touchup/dash-to-dock-v110.patch         TouchUp ↔ Dash to Dock v110 fix
-├── brightness/                          Smooth Brightness extension + install.sh
+├── touchup/                                TouchUp patches (Dash to Dock v110, Waydroid bottom edge) + apply.sh
+├── waydroid/                               Android 17 install.sh, SELinux binder module, tune-android.sh
+├── brightness/                             Smooth Brightness extension + install.sh
 ├── refind/                                 dark theme.conf, install/backup/restore scripts
 └── onscreen-touchpad/                      helper patch, uinput udev rule
 ```
