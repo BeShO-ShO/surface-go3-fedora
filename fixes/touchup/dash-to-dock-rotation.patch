@@ -1,0 +1,78 @@
+--- a/features/integrations/dashToDockIntegrationFeature.js
++++ b/features/integrations/dashToDockIntegrationFeature.js
+@@ -52,8 +52,19 @@
+         if (navBar instanceof GestureNavigationBar && dock) {
+             this._integration = new _DashToDockIntegration(this.pm.fork('integration'), navBar, dock);
+             const connectPatch = this.pm.connectTo(dock, 'destroy', () => {
+-                this._syncEnabled();
+                 this.pm.drop(connectPatch);
++                // local patch: Dash to Dock destroys and re-creates all docks on monitor changes (e.g.
++                // screen rotation). At this point the new dock doesn't exist yet (or the dying one is still
++                // listed), so drop the integration and look again once the docks are rebuilt ('docks-ready',
++                // connected in _onExtensionStateChanged) or, as a fallback, shortly afterwards.
++                this._integration?.destroy();
++                this._integration = undefined;
++                this._resyncDelay?.cancel();
++                this._resyncDelay = Delay.ms(100).then(() => {
++                    this._resyncDelay = undefined;
++                    this._syncEnabled();
++                    this._settleRebuiltDock();
++                });
+             });
+         }
+         else {
+@@ -68,9 +79,35 @@
+         else {
+             this._extModule = undefined;
+         }
++        // local patch: re-sync whenever Dash to Dock has (re-)created its docks (screen rotation etc.)
++        const dockManager = this._extModule?.dockManager;
++        if (dockManager !== this._docksReadyManager) {
++            if (this._docksReadyPatch)
++                this.pm.drop(this._docksReadyPatch);
++            this._docksReadyPatch = dockManager
++                ? this.pm.connectTo(dockManager, 'docks-ready', () => {
++                    this._syncEnabled();
++                    this._settleRebuiltDock();
++                })
++                : undefined;
++            this._docksReadyManager = dockManager;
++        }
+         this._syncEnabled();
+     }
++    // local patch: after a rebuild (rotation) the maximized window is still resizing when the new dock
++    // appears; let Dash to Dock re-evaluate its visibility once things have settled.
++    _settleRebuiltDock() {
++        this._settleDelay?.cancel();
++        this._settleDelay = Delay.ms(1000).then(() => {
++            this._settleDelay = undefined;
++            const dock = this._integration?.dock;
++            if (dock && !Main.overview.visible && !this._integration._isDockInIntermediateState)
++                dock.updateDashVisibility();
++        });
++    }
+     destroy() {
++        this._settleDelay?.cancel();  // local patch
++        this._resyncDelay?.cancel();  // local patch
+         super.destroy();
+         this._integration?.destroy();
+     }
+@@ -183,6 +220,7 @@
+                 this._scheduleDelayedDockHide();
+             }
+             else {
++                this.dock.dockState = DockState.SHOWING; // upstream fix 2026-11-22 (unreleased): tell the dock it is not yet HIDDEN
+                 this.dock._animateOut(0.1, 0);
+                 this._easeDockInvisible();
+             }
+@@ -211,6 +249,10 @@
+         });
+     }
+     destroy() {
++        // local patch: a pending hide must not fire on a dock that Dash to Dock has destroyed (rotation)
++        this._hideDelay?.cancel();
++        this._hideDelay = undefined;
++        this._smoothFollower?.stop();
+         this.pm.destroy();
+     }
+ }

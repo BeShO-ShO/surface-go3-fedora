@@ -1,0 +1,13 @@
+--- a/docking.js
++++ b/docking.js
+@@ -313,6 +313,10 @@
+                 y_align: Clutter.ActorAlign.CENTER,
+             },
+         });
++        // local patch = upstream PR ubuntu/dash-to-dock#2796 (unmerged): a dock (re)created at runtime,
++        // e.g. after screen rotation, starts slid out (slide_x 1) but dockState defaulted to HIDDEN, so
++        // _animateOut() returned early and the dock stayed visible over maximized windows.
++        this.dockState = Main.layoutManager._startingUp ? State.HIDDEN : State.SHOWN;
+ 
+         // This is the actor whose hover status us tracked for autohide
+         this._box = new St.BoxLayout({

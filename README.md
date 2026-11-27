@@ -52,7 +52,8 @@ fixes/
 ├── volume-rocker/                          intel-hid hold-repeat patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
-├── touchup/                                TouchUp patches (Dash to Dock v110, Waydroid bottom edge) + apply.sh
+├── touchup/                                TouchUp patches (Dash to Dock v110 + rotation, Waydroid bottom edge) + apply.sh
+├── dash-to-dock/                           Dash to Dock: dock stuck visible after rotation (upstream PR #2796) + apply.sh
 ├── waydroid/                               Android 17 install.sh, SELinux binder module, tune-android.sh
 ├── brightness/                             Smooth Brightness extension + install.sh
 ├── refind/                                 dark theme.conf, install/backup/restore scripts

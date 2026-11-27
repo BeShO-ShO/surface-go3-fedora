@@ -51,6 +51,25 @@ Things learned while building it:
   bash fixes/touchup/apply.sh
   ```
   Log out and back in afterwards.
+- **Dock broken after screen rotation** (cover detached → auto-rotate): after rotating, a swipe up went
+  straight into the overview (the app shrinks as soon as the finger moves) until locking the screen; once that
+  was fixed, the dock appeared but **never hid again** until something on it was tapped. Two bugs, both
+  triggered because Dash to Dock destroys and re-creates its docks on every monitor change:
+  - **TouchUp 1.7.2** reconnected to the dock at the moment the old one was destroyed, before the new one
+    existed, and never looked again; a pending hide timer also fired on the destroyed dock. Reported:
+    [mityax/gnome-extension-touchup#42](https://github.com/mityax/gnome-extension-touchup/issues/42).
+    Fix: [`fixes/touchup/dash-to-dock-rotation.patch`](../fixes/touchup/dash-to-dock-rotation.patch)
+    (reconnects on Dash to Dock's `docks-ready`, cancels the stale timer; also contains TouchUp's unreleased
+    2026-11-22 fix), applied by `fixes/touchup/apply.sh`.
+  - **Dash to Dock v110**: a dock created at runtime starts visible but with its state set to *hidden*, so
+    its hide animation returns early. Upstream fix pending:
+    [ubuntu/dash-to-dock#2796](https://github.com/ubuntu/dash-to-dock/pull/2796) (one line).
+    Local copy: [`fixes/dash-to-dock/rotation-dock-state.patch`](../fixes/dash-to-dock/rotation-dock-state.patch):
+    ```sh
+    bash fixes/dash-to-dock/apply.sh
+    ```
+  - TouchUp's navigation bar is set to stay invisible in touch mode too
+    (`navigation-bar-gestures-invisible-mode='always'`); the gestures work the same. Not needed for the fix.
 - Tried **Dash2Dock Animated** (dash2dock-lite). It needed `"51"` added to its metadata, plus a local patch:
   the *Show Apps* icon reacted to mouse but not touch, so I added a `touch-event` handler
   (`TOUCH_END` → same toggle) next to `button-press-event` in `dock.js`. Dropped it because the dock
