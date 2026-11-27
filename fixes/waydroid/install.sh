@@ -28,6 +28,18 @@ fi
 # Documented WayDroid-ATV method (images come from their SourceForge, ~1.75 GB)
 sudo waydroid init -f -c "$OTA/system" -v "$OTA/vendor" -r lineage -s GAPPS
 
+# Tabula OSK: Android brings its own keyboard; keep Tabula from auto-opening (and reserving space) in Waydroid
+TS="$HOME/.local/share/gnome-shell/extensions/tabula-osk@besho-sho/schemas"
+if [ -d "$TS" ]; then
+    K=org.gnome.shell.extensions.tabula-osk
+    L=$(gsettings --schemadir "$TS" get $K auto-show-blocked-apps)
+    case "$L" in
+        *Waydroid.desktop*) ;;
+        "@as []") gsettings --schemadir "$TS" set $K auto-show-blocked-apps "['Waydroid.desktop']" ;;
+        *) gsettings --schemadir "$TS" set $K auto-show-blocked-apps "${L%]}, 'Waydroid.desktop']" ;;
+    esac
+fi
+
 echo
 echo "Done. Start Waydroid from the app grid (the container starts on demand; no service needs"
 echo "enabling). After the first boot, run: bash $HERE/tune-android.sh"

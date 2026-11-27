@@ -42,7 +42,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 | [On-Screen Touchpad extension: GNOME 51 port + grabbed the Type Cover touchpad](issues/onscreen-touchpad.md) | ✅ patch |
 | [On-screen keyboard (Tabula OSK), dock + TouchUp gestures, power tweaks](issues/desktop-tweaks.md) | ✅ patch |
 | [Chrome loses profile sign-in (oo7 secret service)](issues/chrome-signin-keyring.md) | ✅ autologin off |
-| [Waydroid Android 17 (WayDroid-ATV) + Play: SELinux boot loop, no sound, TouchUp swipes](issues/waydroid-android.md) | ✅ SELinux module + patch |
+| [Waydroid Android 17 (WayDroid-ATV) + Play: SELinux boot loop, no sound, TouchUp swipes, dock in portrait](issues/waydroid-android.md) | ✅ SELinux module + patch / ⚠️ rotation (upstream #60) |
 
 ## Fix files
 ```

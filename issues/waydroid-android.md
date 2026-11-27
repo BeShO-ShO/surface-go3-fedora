@@ -1,6 +1,7 @@
 # Waydroid: Android 17 (WayDroid-ATV) with Google Play
 
 **Status:** ✅ Works with SELinux enforcing. Touch, audio, network and Play all work; the camera doesn't (not pursued).
+⚠️ Window size isn't updated after rotation ([upstream #60](https://github.com/WayDroid-ATV/waydroid-builds/issues/60)), workaround below.
 
 I moved Waydroid from the official Android 13 image (LineageOS 20 GApps) to the community
 [WayDroid-ATV](https://github.com/WayDroid-ATV/waydroid-builds) tablet build **20261017: LineageOS 24.0,
@@ -98,6 +99,34 @@ bash fixes/touchup/apply.sh      # applies the local TouchUp patches that are st
 Left as is: the Waydroid window is maximized, so GNOME's top bar stays above it. A swipe that starts on the top bar
 belongs to GNOME; start it just below the bar for Android's notification shade. Ways back to GNOME:
 **three-finger swipe up** (GNOME's own gesture, works over Android), a tap on the top bar, or Super / Alt+Tab.
+
+## Dock stays up over Waydroid in portrait
+**Symptom:** in portrait, Dash to Dock (intellihide) stays visible on top of Android, also with no keyboard open.
+Maximized Linux apps hide it fine. Landscape is fine.
+
+Read live from GNOME Shell (Looking Glass, `global.context.unsafe_mode = true` while testing, off again afterwards):
+the Waydroid window was still **1536×992** (its landscape size) on a 1024×1536 portrait screen, so for GNOME it ended
+two thirds down the screen and never overlapped the dock. Maximized Files was 1024×1504.
+
+**Cause 1: Waydroid bug (open upstream).** After a rotation Android gets the new size, but the window geometry that
+Waydroid told GNOME at window creation is never updated: the hwcomposer only re-sends it when it *rejects* the
+offered size (a workaround for Lomiri). Reported as
+[WayDroid-ATV/waydroid-builds#60](https://github.com/WayDroid-ATV/waydroid-builds/issues/60). No property works
+around it (`persist.waydroid.width/height` pin a fixed size and break rotation).
+
+**Workaround:** after rotating, long-press the Waydroid icon in the dock → **Stop Waydroid**, then tap the icon again.
+The new window gets the right size. Don't use **Quit**: it closes the window and this build never recreates it
+(`waydroid.open_windows=0`) until `waydroid session stop`.
+
+**Cause 2: Tabula opened invisibly for Android text fields (fixed).** Waydroid forwards Android's text-field focus to
+GNOME, so [Tabula OSK](https://github.com/BeShO-ShO/tabula-osk) auto-opened as well. Android shows its own keyboard,
+but Tabula's docked strip still reserved space, so GNOME shrank the window (work area 1504 → 1074 in portrait).
+Fix, live without logging out: Tabula preferences → *Stay closed in these apps* → Waydroid, or
+```sh
+S=~/.local/share/gnome-shell/extensions/tabula-osk@besho-sho/schemas
+gsettings --schemadir $S set org.gnome.shell.extensions.tabula-osk auto-show-blocked-apps "['Waydroid.desktop']"
+```
+(`install.sh` adds it if Tabula is installed.)
 
 ## Google Play certification
 Read the GSF ID with root (newer Play Services keep it in GMS's database, not GSF's):
