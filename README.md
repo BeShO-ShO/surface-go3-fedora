@@ -21,7 +21,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 | Issue | Status |
 |---|---|
 | [Type Cover touchpad stalls suspend 10 s (`usbhid suspend error -5`)](issues/typecover-sleep-eio.md) | ✅ HID-BPF fix |
-| [Type Cover touchpad / Caps Lock light dead after boot / login, keys dead after attach](issues/typecover-dead-after-boot.md) | ✅ HID-BPF fix / ⚠️ re-attach |
+| [Type Cover touchpad / Caps Lock light dead after boot / login, keys dead after attach](issues/typecover-dead-after-boot.md) | ✅ HID-BPF fix / 🧪 patched hid-multitouch (DKMS) |
 | [USB-C won't charge when plugged in after booting on battery (`ucsi_acpi PPM init failed`)](issues/charging-hotplug.md) | ⚠️ magnetic charger, or shut down + power on |
 | [Auto-brightness jumps around in dim light](issues/auto-brightness-pumping.md) | ✅ extension |
 | [Auto-rotate off with cover attached / stuck after resume](issues/auto-rotate.md) | ℹ️ / ✅ |
@@ -48,6 +48,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 ```
 fixes/
 ├── hid-bpf/                                Type Cover touchpad HID-BPF fix (dead touchpad/Caps Lock, 10 s suspend) + install.sh
+├── hid-multitouch/                         DKMS hid-multitouch with the same fix before first probe (keys dead after attach)
 ├── superseded/                             older Type Cover workarounds (sleep hook, login/resume resets), kept for reference
 ├── volume-rocker/                          intel-hid hold-repeat patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume

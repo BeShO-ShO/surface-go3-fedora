@@ -1,7 +1,7 @@
 # Type Cover touchpad dead after boot / keys dead right after attaching
 
 **Status:** ✅ Symptom A (touchpad and Caps Lock light dead after boot / login): HID-BPF fix ·
-⚠️ Symptom B (keys dead after attach): re-attach
+🧪 Symptom B (keys dead after attach): patched `hid-multitouch` (DKMS, testing since 2026-12-01)
 
 ## Symptom A: touchpad dead after boot or after logging out and back in
 In about 4 of 15 boots, and on 2 of 5 logout → login cycles, the touchpad gives no pointer. The keyboard
@@ -40,8 +40,8 @@ Check it's attached: `sudo ls /sys/fs/bpf/hid/` lists `0003_045E_09B5_…`.
 Result here (2026-11-19, kernel 7.3.3): touchpad and Caps Lock light work after a cold boot, and suspend no
 longer stalls (see the sleep page).
 
-Known limit: if you detach and re-attach the cover while logged in, the driver probes it before the
-program attaches, so it can still get stuck once. Detach and re-attach again.
+Known limit: when the cover is attached, the driver probes it once *before* the program attaches, and that
+first probe still sends the requests. This is Symptom B below.
 
 ### Earlier workarounds (superseded)
 In [`fixes/superseded/`](../fixes/superseded/): a login service that re-bound the driver, then USB-reset the
@@ -51,18 +51,37 @@ same requests that get stuck. They also cost 1–16 s of dead keyboard per login
 turns them off if they're installed.
 
 ## Symptom B: keys dead right after attaching
-Sometimes the touchpad works after attaching but the keys don't. 15–22 s later the cover
-drops off USB by itself and re-enumerates, and after that it works:
+About half of attaches (2026-11-27 / 12-01, kernel 7.3.4, HID-BPF fix installed) come up with dead keys.
+22–23 s later the cover drops off USB by itself and re-enumerates, and after that it works. The kernel log is
+identical for good and bad attaches.
+
+### Cause
+On every attach `hid-multitouch` binds the touchpad with the **unmodified** descriptor, and `mt_probe()` →
+`mt_set_modes()` sends the same mode-switch requests as in Symptom A. udev-hid-bpf only loads the fixup and
+rebinds ~120 ms later, which is too late. Proof: with `echo 1 > /sys/module/hid/parameters/ignore_special_drivers`
+(the touchpad binds to `hid-generic`, no gestures), **11 of 11 attaches were clean**. It's not the pogo pins.
+
+### Fix: patched hid-multitouch (DKMS)
+[`fixes/hid-multitouch/`](../fixes/hid-multitouch/) builds the stock `hid-multitouch.c` for your running kernel
+with a small `mt_report_fixup()` addition that blanks the same four usages (same byte checks as the HID-BPF
+program). This runs *before* the first probe, so attaching is covered too. It's the same approach mainline
+already uses for the Lenovo Yoga Book 9. DKMS rebuilds it for each new kernel and signs it with your MOK key
+(see [volume rocker](volume-rocker-hold.md) for the key setup).
+```sh
+sudo bash fixes/hid-multitouch/install.sh
+sudo modprobe -r hid-multitouch && sudo modprobe hid-multitouch     # or reboot
 ```
-usb 1-7: USB disconnect, device number N
-usb_submit_urb(ctrl) failed: -19
-```
-On clean attaches there's no bounce. Probably the pogo-pin contacts. Cleaning them, or simply
-detaching and re-attaching instead of waiting, helps.
+Check after attaching: `journalctl -k | grep "Surface Go 3 Type Cover"` shows
+`mode-set feature usages neutralized`. Keep the HID-BPF fix installed as a fallback: if the module ever fails to
+build for a new kernel, the stock driver plus HID-BPF still covers boot, login and sleep. With the module
+active, the HID-BPF loader sees an already-fixed descriptor and skips it, so there's no extra rebind.
+Remove: `sudo dkms remove hid-multitouch-sgo3/1.0 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.0`.
+
+Reported in [linux-surface #2382](https://github.com/linux-surface/linux-surface/issues/2382#issuecomment-7301721560).
 
 ## Other options (not applied)
-A proper kernel fix would be a per-device quirk in `hid-multitouch` that skips the mode switching for
-`045e:09b5`, like the one for `045e:0c46`. The linux-surface kernel is another route.
+The linux-surface kernel quirk for `045e:0c46` (`MT_QUIRK_SKIP_MODESET_ON_HW_OPEN_CLOSE`) only covers
+open/close, not probe or suspend/resume, so it wouldn't fix Symptom B or the sleep stall on its own.
 
 How to diagnose: run `sudo libinput debug-events` while it's dead. No output means device/kernel; events mean the compositor.
 

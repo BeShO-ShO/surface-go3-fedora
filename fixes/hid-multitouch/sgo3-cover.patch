@@ -1,0 +1,66 @@
+--- a/drivers/hid/hid-multitouch.c
++++ b/drivers/hid/hid-multitouch.c
+@@ -1731,6 +1731,52 @@
+ 	}
+ }
+ 
++/*
++ * Surface Go 3 Type Cover (045e:09b5) touchpad, interface 3, 614-byte
++ * descriptor: the cover firmware never completes the mode-setting
++ * SET_REPORT(Feature) requests that mt_set_modes() sends (report IDs 7, 8
++ * and 16) on probe, open/close and suspend/resume.  The stalled control
++ * transfers leave the touchpad silent, make keyboard LED updates time out,
++ * stall suspend for 10 s and, when sent at the first probe after attach,
++ * leave the keys dead until the cover resets itself ~22 s later.  Neutralize
++ * those usages before probe (same bytes as the HID-BPF fix from
++ * linux-surface/linux-surface#2382).
++ */
++static void mt_surface_go3_cover_fixup(struct hid_device *hdev, __u8 *rdesc,
++				       unsigned int size)
++{
++	bool fixed = false;
++
++	if (size != 614)
++		return;
++
++	/* Report ID 7: Latency Mode (0x60) */
++	if (rdesc[527] == 0x85 && rdesc[528] == 0x07 &&
++	    rdesc[529] == 0x09 && rdesc[530] == 0x60) {
++		rdesc[530] = 0x00;
++		fixed = true;
++	}
++
++	/* Report ID 8: Input Mode (0x52) */
++	if (rdesc[571] == 0x85 && rdesc[572] == 0x08 &&
++	    rdesc[577] == 0x09 && rdesc[578] == 0x52) {
++		rdesc[578] = 0x00;
++		fixed = true;
++	}
++
++	/* Report ID 16: Surface Switch (0x57) and Button Switch (0x58) */
++	if (rdesc[594] == 0x85 && rdesc[595] == 0x10 &&
++	    rdesc[596] == 0x09 && rdesc[597] == 0x57 &&
++	    rdesc[598] == 0x09 && rdesc[599] == 0x58) {
++		rdesc[597] = 0x00;
++		rdesc[599] = 0x00;
++		fixed = true;
++	}
++
++	if (fixed)
++		hid_info(hdev, "Surface Go 3 Type Cover: mode-set feature usages neutralized\n");
++}
++
+ static const __u8 *mt_report_fixup(struct hid_device *hdev, __u8 *rdesc,
+ 			     unsigned int *size)
+ {
+@@ -1764,6 +1810,10 @@
+ 	    hdev->product == USB_DEVICE_ID_LENOVO_YOGABOOK9I)
+ 		mt_yogabook9_fixup(hdev, rdesc, size);
+ 
++	if (hdev->bus == BUS_USB && hdev->vendor == USB_VENDOR_ID_MICROSOFT &&
++	    hdev->product == 0x09b5)
++		mt_surface_go3_cover_fixup(hdev, rdesc, *size);
++
+ 	return rdesc;
+ }
+ 
