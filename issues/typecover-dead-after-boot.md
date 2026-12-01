@@ -63,8 +63,10 @@ rebinds ~120 ms later, which is too late. Proof: with `echo 1 > /sys/module/hid/
 
 ### Fix: patched hid-multitouch (DKMS)
 [`fixes/hid-multitouch/`](../fixes/hid-multitouch/) builds the stock `hid-multitouch.c` for your running kernel
-with a small `mt_report_fixup()` addition that blanks the same four usages (same byte checks as the HID-BPF
-program). This runs *before* the first probe, so attaching is covered too. It's the same approach mainline
+with a small `mt_report_fixup()` addition that blanks the latency-mode and surface/button-switch usages (bytes
+530, 597, 599, same checks as the HID-BPF program). This runs *before* the first probe, so attaching is covered
+too. **Input Mode (byte 578) is deliberately kept:** it's what switches the cover from mouse mode to touchpad mode
+at probe. Version 1.0 blanked it as well and the touchpad lost all gestures. It's the same approach mainline
 already uses for the Lenovo Yoga Book 9. DKMS rebuilds it for each new kernel and signs it with your MOK key
 (see [volume rocker](volume-rocker-hold.md) for the key setup).
 ```sh
@@ -75,7 +77,7 @@ Check after attaching: `journalctl -k | grep "Surface Go 3 Type Cover"` shows
 `mode-set feature usages neutralized`. Keep the HID-BPF fix installed as a fallback: if the module ever fails to
 build for a new kernel, the stock driver plus HID-BPF still covers boot, login and sleep. With the module
 active, the HID-BPF loader sees an already-fixed descriptor and skips it, so there's no extra rebind.
-Remove: `sudo dkms remove hid-multitouch-sgo3/1.0 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.0`.
+Remove: `sudo dkms remove hid-multitouch-sgo3/1.1 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.1`.
 
 Reported in [linux-surface #2382](https://github.com/linux-surface/linux-surface/issues/2382#issuecomment-7301721560).
 

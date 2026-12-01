@@ -1,19 +1,19 @@
 --- a/drivers/hid/hid-multitouch.c
 +++ b/drivers/hid/hid-multitouch.c
-@@ -1731,6 +1731,52 @@
+@@ -1731,6 +1731,51 @@
  	}
  }
  
 +/*
 + * Surface Go 3 Type Cover (045e:09b5) touchpad, interface 3, 614-byte
 + * descriptor: the cover firmware never completes the mode-setting
-+ * SET_REPORT(Feature) requests that mt_set_modes() sends (report IDs 7, 8
-+ * and 16) on probe, open/close and suspend/resume.  The stalled control
++ * SET_REPORT(Feature) requests that mt_set_modes() sends (report IDs 7 and
++ * 16) on probe, open/close and suspend/resume.  The stalled control
 + * transfers leave the touchpad silent, make keyboard LED updates time out,
 + * stall suspend for 10 s and, when sent at the first probe after attach,
 + * leave the keys dead until the cover resets itself ~22 s later.  Neutralize
-+ * those usages before probe (same bytes as the HID-BPF fix from
-+ * linux-surface/linux-surface#2382).
++ * those usages before probe (bytes from the HID-BPF fix in
++ * linux-surface/linux-surface#2382, minus Input Mode).
 + */
 +static void mt_surface_go3_cover_fixup(struct hid_device *hdev, __u8 *rdesc,
 +				       unsigned int size)
@@ -30,12 +30,11 @@
 +		fixed = true;
 +	}
 +
-+	/* Report ID 8: Input Mode (0x52) */
-+	if (rdesc[571] == 0x85 && rdesc[572] == 0x08 &&
-+	    rdesc[577] == 0x09 && rdesc[578] == 0x52) {
-+		rdesc[578] = 0x00;
-+		fixed = true;
-+	}
++	/*
++	 * Report ID 8: Input Mode (0x52) is left intact.  It is sent once at
++	 * probe and switches the cover from mouse to touchpad (PTP) mode;
++	 * without it there are no multi-finger gestures.
++	 */
 +
 +	/* Report ID 16: Surface Switch (0x57) and Button Switch (0x58) */
 +	if (rdesc[594] == 0x85 && rdesc[595] == 0x10 &&
@@ -53,7 +52,7 @@
  static const __u8 *mt_report_fixup(struct hid_device *hdev, __u8 *rdesc,
  			     unsigned int *size)
  {
-@@ -1764,6 +1810,10 @@
+@@ -1764,6 +1809,10 @@
  	    hdev->product == USB_DEVICE_ID_LENOVO_YOGABOOK9I)
  		mt_yogabook9_fixup(hdev, rdesc, size);
  

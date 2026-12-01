@@ -4,9 +4,9 @@
 # before the first probe. Same bytes as the HID-BPF fix (linux-surface#2382), but it
 # also covers the first bind after attaching the cover (keys dead ~22 s otherwise).
 # Run: sudo bash install.sh [kernel-tag]   (source fetched for the running kernel)
-# Remove: sudo dkms remove hid-multitouch-sgo3/1.0 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.0
+# Remove: sudo dkms remove hid-multitouch-sgo3/1.1 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.1
 set -e
-NAME=hid-multitouch-sgo3; V=1.0; SRC=/usr/src/$NAME-$V
+NAME=hid-multitouch-sgo3; V=1.1; SRC=/usr/src/$NAME-$V
 TAG=${1:-v$(uname -r | cut -d- -f1)}
 BASE=https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/hid
 here=$(dirname "$(readlink -f "$0")")
@@ -17,7 +17,8 @@ for f in hid-multitouch.c hid-ids.h hid-haptic.h; do
   mkdir -p "$tmp/drivers/hid"; curl -fsSL -o "$tmp/drivers/hid/$f" "$BASE/$f?h=$TAG"
 done
 patch -d "$tmp" -p1 < "$here/sgo3-cover.patch"
-dkms remove $NAME/$V --all 2>/dev/null || true
+for old in $(dkms status $NAME 2>/dev/null | cut -d, -f1 | sort -u); do dkms remove $old --all || true; done
+rm -rf /usr/src/$NAME-*
 rm -rf "$SRC"; mkdir -p "$SRC"
 cp "$tmp"/drivers/hid/{hid-multitouch.c,hid-ids.h,hid-haptic.h} "$here/Makefile" "$here/dkms.conf" "$SRC/"
 dkms add $NAME/$V && dkms build $NAME/$V && dkms install $NAME/$V
