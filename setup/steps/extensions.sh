@@ -7,7 +7,7 @@ OST_REPO=https://github.com/abiharbani/on-screen-touchpad.git
 OST_COMMIT=77064dde532278bbadad1222906820c45a344d41
 mkdir -p "$EXT_DIR"
 
-say "Dash to Dock (+ rotation fix, upstream PR #2796)"
+say "Dash to Dock (rotation fix is upstream since v111; apply.sh only patches v110)"
 ego_install dash-to-dock@micxgx.gmail.com
 bash "$FIXES/dash-to-dock/apply.sh"
 

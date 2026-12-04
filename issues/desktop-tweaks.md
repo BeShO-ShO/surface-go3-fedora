@@ -62,8 +62,10 @@ Things learned while building it:
     (reconnects on Dash to Dock's `docks-ready`, cancels the stale timer; also contains TouchUp's unreleased
     2026-11-22 fix), applied by `fixes/touchup/apply.sh`.
   - **Dash to Dock v110**: a dock created at runtime starts visible but with its state set to *hidden*, so
-    its hide animation returns early. Upstream fix pending:
-    [ubuntu/dash-to-dock#2796](https://github.com/ubuntu/dash-to-dock/pull/2796) (one line).
+    its hide animation returns early. My one-line fix
+    ([ubuntu/dash-to-dock#2796](https://github.com/ubuntu/dash-to-dock/pull/2796)) was closed because
+    **v111 fixed it upstream** (#2759: `_animateOut()` only skips when the dock is really slid out).
+    Confirmed on the device with v111, no patch. The patch is kept for v110 only; `apply.sh` skips it on v111+.
     Local copy: [`fixes/dash-to-dock/rotation-dock-state.patch`](../fixes/dash-to-dock/rotation-dock-state.patch):
     ```sh
     bash fixes/dash-to-dock/apply.sh
