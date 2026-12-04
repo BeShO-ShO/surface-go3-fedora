@@ -99,8 +99,9 @@ Things learned while building it:
   (fixed light; it doesn't follow dark mode), `normal` keeps GNOME's own window buttons instead of
   coloured dots. The top bar needs the **User Themes** extension.
 - **Icons:** [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)-Light. It redraws
-  every icon, including GNOME's own apps. (MoreWaita only adds icons for apps Adwaita lacks.)
-- **Cursor:** [Phinger](https://github.com/phisch/phinger-cursors) dark.
+  every icon, including GNOME's own apps. Tried [MoreWaita](https://github.com/somepaulo/MoreWaita)
+  first and removed it: it only adds Adwaita-style icons for apps Adwaita lacks, so GNOME's own app icons stay stock.
+- **Cursor:** [Phinger](https://github.com/phisch/phinger-cursors) dark (replaced Bibata Modern, which didn't fit).
 - Picked to look modern without imitating macOS or Windows (Colloid's own icon set and coloured
   window buttons were dropped for that reason).
 - Undo: [`setup/theme/restore-stock.sh`](../setup/theme/restore-stock.sh), then log out and in.
