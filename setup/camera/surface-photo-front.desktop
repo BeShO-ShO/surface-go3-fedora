@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Front Full-res Photo
+Comment=Take a full-resolution photo with the front camera (focuses, then shoots)
+Exec=@HOME@/.local/bin/surface-photo front
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Photography;
+Actions=calibrate;
+
+[Desktop Action calibrate]
+Name=Calibrate colours (aim at a white surface)
+Exec=@HOME@/.local/bin/surface-photo calibrate front

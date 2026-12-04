@@ -1,0 +1,182 @@
+#!/usr/bin/bash
+# surface-photo [rear|front]            — full-resolution still from the Surface Go 3 cameras
+# surface-photo calibrate [rear|front]  — shoot a plain white surface to build the colour/vignette
+#                                         correction that later photos use automatically
+#
+# Camera apps only get 1280x720 through PipeWire; this talks to libcamera directly
+# (still-capture role): rear 3200x1800, front 2560x1080.
+#
+# Rear focus: libcamera's ipu3 autofocus always parks the lens near infinity and overrides manual
+# focus, so the lens motor (dw9719) is hidden from libcamera with a bwrap bind-mount and this
+# script runs its own contrast sweep while the preview is showing.
+#
+# Tunables: ~/.config/surface-photo/config (plain shell assignments, see defaults below).
+
+set -u
+mode=shoot
+if [ "${1:-}" = calibrate ]; then mode=calibrate; shift; fi
+which=${1:-rear}
+case "$which" in
+    rear)  cam='\\_SB_.PCI0.I2C2.CAMR' ;;
+    front) cam='\\_SB_.PCI0.I2C4.CAMF' ;;
+    *) echo "usage: surface-photo [calibrate] [rear|front]" >&2; exit 2 ;;
+esac
+
+# --- defaults (override in the config file) ---
+FRONT_PREVIEW_SECS=4    # front camera is fixed-focus: aim time before the shot
+SETTLE_SECS=2           # exposure/white-balance settle time before focusing (rear)
+FOCUS=auto              # auto = sweep; or a fixed lens position 0-1023 (0 = far)
+FLIP=1                  # both sensors deliver a mirrored image; 1 = un-mirror
+SATURATION=120          # percent, 100 = untouched
+BRIGHTNESS=100          # percent
+AUTO_BRIGHTEN=1         # lift dark shots automatically (0 = off)
+GAMMA=1.0               # extra manual midtone lift, >1 brightens
+SHARPEN=0x0.8+0.6+0.02  # ImageMagick -unsharp argument, empty = off
+EXTRA_MAGICK=""         # any extra ImageMagick operators
+OPEN_AFTER=1            # open the photo when done
+confdir="${XDG_CONFIG_HOME:-$HOME/.config}/surface-photo"
+[ -f "$confdir/config" ] && . "$confdir/config"
+flat="$confdir/flat-$which.png"
+
+outdir="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")/Camera"
+mkdir -p "$outdir" "$confdir"
+out="$outdir/IMG_$(date +%Y%m%d_%H%M%S)_$which.jpg"
+tmp=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/surface-photo.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+say() { notify-send -a "Full-res photo" -i camera-photo "$@" 2>/dev/null || echo "$*"; }
+nap() { read -r -t "$1" _ <> <(:) || true; }   # sleep without forking
+
+# --- lens motor (rear only) ---
+lens=""
+if [ "$which" = rear ]; then
+    for n in /sys/class/video4linux/v4l-subdev*/name; do
+        if grep -q dw9719 "$n" 2>/dev/null; then lens="/dev/$(basename "$(dirname "$n")")"; fi
+    done
+fi
+wrap=()
+if [ -n "$lens" ] && command -v bwrap >/dev/null; then
+    wrap=(bwrap --dev-bind / / --bind /dev/null "$lens")
+else
+    lens=""
+fi
+
+sharpness() {   # focus metric of the centre of the small AF frame
+    magick "$tmp/af.jpg" -gravity center -crop 50%x50%+0+0 -colorspace Gray \
+        -define convolve:scale='!' -morphology Convolve Laplacian:0 \
+        -format "%[fx:int(standard_deviation*100000)]" info: 2>/dev/null
+}
+focus_at() {    # move lens, wait for it and for a fresh frame, print sharpness
+    v4l2-ctl -d "$lens" -c focus_absolute="$1" 2>/dev/null
+    nap 0.3
+    local s; s=$(sharpness); [ -n "$s" ] || { nap 0.15; s=$(sharpness); }
+    echo "${s:-0}"
+}
+autofocus() {
+    local best=0 bestv=-1 p v
+    for p in 0 100 200 300 400 500 600 700 800 900 1000; do
+        v=$(focus_at "$p"); [ "$v" -gt "$bestv" ] && { bestv=$v; best=$p; }
+    done
+    local centre=$best
+    for p in $((centre-50)) $((centre-25)) $((centre+25)) $((centre+50)); do
+        [ "$p" -lt 0 ] || [ "$p" -gt 1023 ] && continue
+        v=$(focus_at "$p"); [ "$v" -gt "$bestv" ] && { bestv=$v; best=$p; }
+    done
+    v4l2-ctl -d "$lens" -c focus_absolute="$best" 2>/dev/null
+    echo "$best" > "$tmp/focus"
+}
+
+flip=()
+[ "$FLIP" = 1 ] && flip=(videoflip method=horizontal-flip !)
+
+[ "$mode" = calibrate ] && say "Calibration: $which camera" \
+    "Fill the whole preview with a plain white wall or sheet of paper, evenly lit. Shooting in a few seconds."
+
+# Preview is downscaled; the capture branch keeps overwriting one full-res JPEG, so whatever is
+# on disk when the pipeline is stopped is the photo. A third small branch feeds the focus sweep.
+"${wrap[@]}" gst-launch-1.0 -e -q \
+    libcamerasrc camera-name="$cam" src::stream-role=still-capture ! \
+    videoconvert ! "${flip[@]}" tee name=t \
+    t. ! queue leaky=downstream max-size-buffers=1 ! videoscale ! \
+         video/x-raw,width=960,height=540 ! autovideosink sync=false \
+    t. ! queue leaky=downstream max-size-buffers=1 ! jpegenc quality=95 ! \
+         multifilesink location="$tmp/shot.jpg" \
+    t. ! queue leaky=downstream max-size-buffers=1 ! videoscale ! \
+         video/x-raw,width=480,height=270 ! jpegenc ! multifilesink location="$tmp/af.jpg" \
+    >"$tmp/log" 2>&1 &
+gst=$!
+
+# wait for the first frame (or for the pipeline to die)
+for _ in $(seq 1 40); do
+    [ -s "$tmp/af.jpg" ] && break
+    kill -0 "$gst" 2>/dev/null || break
+    nap 0.25
+done
+
+if [ -s "$tmp/af.jpg" ]; then
+    if [ -n "$lens" ]; then
+        nap "$SETTLE_SECS"
+        if [ "$FOCUS" = auto ] && [ "$mode" = shoot ]; then
+            autofocus
+        else
+            f=$FOCUS; [ "$f" = auto ] && f=300
+            v4l2-ctl -d "$lens" -c focus_absolute="$f" 2>/dev/null
+        fi
+        nap 0.8     # lens settle + a fresh full-res frame
+    else
+        nap "$FRONT_PREVIEW_SECS"
+    fi
+fi
+# gst-launch is a child of bwrap when wrapped; signal the real gst-launch process
+pkill -INT -f "gst-launch-1.0 .*${cam##*.}" 2>/dev/null
+wait "$gst" 2>/dev/null
+
+if [ ! -s "$tmp/shot.jpg" ]; then
+    if grep -q -E "busy|nullptr" "$tmp/log"; then
+        say "Camera is busy" "Close the other camera app and try again."
+    else
+        say "Photo failed" "$(grep -v -E ' INFO | WARN ' "$tmp/log" | tail -n 2)"
+    fi
+    exit 1
+fi
+
+if [ "$mode" = calibrate ]; then
+    # Lens-shading map: heavily smoothed frame, each channel relative to its value in the centre,
+    # stored at half scale so gains above 1.0 survive in a PNG. Gain is limited to 0.4..2.0.
+    magick "$tmp/shot.jpg" -resize '160x90!' -blur 0x4 -write "$tmp/small.mpc" +delete \
+        "$tmp/small.mpc" -gravity center -crop 20%x20%+0+0 +repage -resize '1x1!' \
+        -format "%[fx:u.r] %[fx:u.g] %[fx:u.b]" info: > "$tmp/centre" || { say "Calibration failed"; exit 1; }
+    read -r cr cg cb < "$tmp/centre"
+    magick "$tmp/small.mpc" -channel R -evaluate divide "$cr" -channel G -evaluate divide "$cg" \
+        -channel B -evaluate divide "$cb" +channel -evaluate max 40% -evaluate min 200% \
+        -evaluate multiply 0.5 -depth 16 -define png:color-type=2 "$flat" \
+        && say "Calibration saved" "$which camera: colour/vignette correction will be applied to new photos." \
+        || say "Calibration failed"
+    exit 0
+fi
+
+ops=()
+if [ "$AUTO_BRIGHTEN" = 1 ]; then
+    # the untuned auto-exposure protects highlights and leaves most scenes dark:
+    # lift midtones so the average lands near 30 %, by at most gamma 1.8
+    g=$(magick "$tmp/shot.jpg" -resize 320x -colorspace Gray -format "%[fx:mean]" info: 2>/dev/null |
+        awk '{m=($1<0.01)?0.01:$1; g=log(m)/log(0.30); if(g<1)g=1; if(g>1.8)g=1.8; printf "%.2f", g}')
+    [ -n "$g" ] && [ "$g" != 1.00 ] && ops+=(-gamma "$g")
+fi
+[ "$GAMMA" != "1.0" ] && ops+=(-gamma "$GAMMA")
+ops+=(-modulate "$BRIGHTNESS,$SATURATION,100")
+[ -n "$SHARPEN" ] && ops+=(-unsharp "$SHARPEN")
+# shellcheck disable=SC2206
+[ -n "$EXTRA_MAGICK" ] && ops+=($EXTRA_MAGICK)
+
+if [ -f "$flat" ]; then
+    size=$(magick identify -format '%wx%h!' "$tmp/shot.jpg")
+    magick "$tmp/shot.jpg" \( "$flat" -evaluate multiply 2 -resize "$size" \) \
+        -compose DivideSrc -composite -clamp "${ops[@]}" -quality 93 "$out"
+else
+    magick "$tmp/shot.jpg" "${ops[@]}" -quality 93 "$out"
+fi || cp "$tmp/shot.jpg" "$out"
+
+say "Photo saved" "$out${lens:+ (focus $(cat "$tmp/focus" 2>/dev/null))}"
+[ "$OPEN_AFTER" = 1 ] && xdg-open "$out" >/dev/null 2>&1 &
+exit 0

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Rear Full-res Photo
+Comment=Take a full-resolution photo with the rear camera (focuses, then shoots)
+Exec=@HOME@/.local/bin/surface-photo rear
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Photography;
+Actions=calibrate;
+
+[Desktop Action calibrate]
+Name=Calibrate colours (aim at a white surface)
+Exec=@HOME@/.local/bin/surface-photo calibrate rear

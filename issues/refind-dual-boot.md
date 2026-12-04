@@ -55,8 +55,10 @@ Result: the menu matches the firmware splash. The Windows handoff is a fully bla
 only the spinner, because rEFInd clears to the background colour before launching. Plain GRUB gives the same result.
 
 Files: [`theme.conf`](../fixes/refind/theme/theme.conf), [`install-refind-dark.sh`](../fixes/refind/install-refind-dark.sh).
-The theme images aren't included: the icons come from the third-party minimal-taichi theme, and
-the background contains the device's firmware logo. Generate your own from BGRT as described above.
+The theme images aren't included: the icons come from the third-party minimal-taichi theme (no licence
+file), and the background contains the device's firmware logo. [`setup/refind/make-dark-theme.py`](../setup/refind/make-dark-theme.py)
+builds the whole theme from upstream minimal-taichi and your own BGRT logo; the `refind` step of
+[SETUP.md](../SETUP.md) runs it, along with the `.sbat` fix below.
 
 ## 2. Shim flashes "Invalid call dxe_update_mem_attrs … addr is not page aligned"
 **Status:** ✅ Fixed (harmless anyway)

@@ -1,0 +1,79 @@
+{
+    "app-id": "com.github.rafostar.Clapper",
+    "branch": "local",
+    "runtime": "org.gnome.Platform",
+    "runtime-version": "47",
+    "sdk": "org.gnome.Sdk",
+    "base": "com.github.rafostar.Clapper",
+    "base-version": "stable",
+    "add-extensions": {
+        "org.freedesktop.Platform.ffmpeg-full": {
+            "version": "24.08",
+            "directory": "lib/ffmpeg",
+            "add-ld-path": ".",
+            "no-autodownload": false,
+            "autodelete": false
+        },
+        "com.github.rafostar.Clapper.Enhancers": {
+            "version": "stable",
+            "directory": "extensions/clapper/enhancers",
+            "add-ld-path": "lib",
+            "no-autodownload": false,
+            "autodelete": false
+        }
+    },
+    "command": "clapper",
+    "finish-args": [
+        "--share=ipc",
+        "--socket=fallback-x11",
+        "--socket=wayland",
+        "--socket=pulseaudio",
+        "--share=network",
+        "--device=all",
+        "--filesystem=xdg-run/pipewire-0:ro",
+        "--filesystem=xdg-videos",
+        "--filesystem=home",
+        "--filesystem=xdg-run/gvfsd",
+        "--own-name=org.mpris.MediaPlayer2.Clapper.*",
+        "--talk-name=org.gtk.vfs.*",
+        "--env=GST_PLUGIN_SYSTEM_PATH=/app/lib/gstreamer-1.0",
+        "--env=CLAPPER_ENHANCERS_PATH=/app/extensions/clapper/enhancers/plugins",
+        "--env=PYTHONPATH=/app/extensions/clapper/enhancers/python/site-packages"
+    ],
+    "modules": [
+        {
+            "name": "prepare-base",
+            "buildsystem": "simple",
+            "build-commands": [
+                "find /app/share/locale -maxdepth 1 -type l -delete",
+                "rm -rf /app/share/app-info /app/share/swcatalog"
+            ]
+        },
+        {
+            "name": "clapper",
+            "buildsystem": "meson",
+            "config-opts": [
+                "--buildtype=release",
+                "-Dclapper-app=enabled",
+                "-Ddiscoverer=disabled",
+                "-Dmpris=disabled",
+                "-Dserver=disabled",
+                "-Dpipeline-preview=enabled",
+                "-Dintrospection=enabled",
+                "-Dvapi=disabled"
+            ],
+            "sources": [
+                {
+                    "type": "git",
+                    "url": "https://github.com/Rafostar/clapper.git",
+                    "tag": "0.10.0",
+                    "commit": "8fcaaffe8a8f408f26a2da9f0a0087e32195fa46"
+                },
+                {
+                    "type": "patch",
+                    "path": "clapper-0.10.0-local.patch"
+                }
+            ]
+        }
+    ]
+}

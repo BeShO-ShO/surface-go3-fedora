@@ -90,3 +90,15 @@ Things learned while building it:
   `compression-algorithm = zstd`.
 - Disabled `NetworkManager-wait-online` (~6 s of boot, nothing here needs it) and `ModemManager` (no modem).
 - Journal capped with `SystemMaxUse=200M` in `/etc/systemd/journald.conf.d/`.
+
+## Look
+- **Theme:** [Colloid](https://github.com/vinceliuice/Colloid-gtk-theme) Light, installed per user with
+  `install.sh -l --tweaks normal`: `-l` also styles libadwaita (GTK 4) apps through `~/.config/gtk-4.0`
+  (fixed light; it doesn't follow dark mode), `normal` keeps GNOME's own window buttons instead of
+  coloured dots. The top bar needs the **User Themes** extension.
+- **Icons:** [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)-Light. It redraws
+  every icon, including GNOME's own apps. (MoreWaita only adds icons for apps Adwaita lacks.)
+- **Cursor:** [Phinger](https://github.com/phisch/phinger-cursors) dark.
+- Picked to look modern without imitating macOS or Windows (Colloid's own icon set and coloured
+  window buttons were dropped for that reason).
+- Undo: [`setup/theme/restore-stock.sh`](../setup/theme/restore-stock.sh), then log out and in.

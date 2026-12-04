@@ -1,0 +1,2066 @@
+diff --git a/src/bin/clapper-app/clapper-app-application.c b/src/bin/clapper-app/clapper-app-application.c
+index 6ecef41b..d6c264df 100644
+--- a/src/bin/clapper-app/clapper-app-application.c
++++ b/src/bin/clapper-app/clapper-app-application.c
+@@ -18,6 +18,7 @@
+ #include "config.h"
+ 
+ #include <math.h>
++#include <string.h>
+ #include <glib/gi18n.h>
+ #include <gst/gst.h>
+ #include <clapper-gtk/clapper-gtk.h>
+@@ -345,6 +346,359 @@ add_files (GSimpleAction *action, GVariant *param, gpointer user_data)
+   clapper_app_file_dialog_open_files (gtk_app);
+ }
+ 
++static void
++add_folder (GSimpleAction *action, GVariant *param, gpointer user_data)
++{
++  GtkApplication *gtk_app = GTK_APPLICATION (user_data);
++
++  clapper_app_file_dialog_open_folders (gtk_app);
++}
++
++/* LOCAL: sort queue by name, date modified or size.
++ * Action target: "name-asc", "name-desc", "date-asc", "date-desc",
++ * "size-asc", "size-desc" or "reverse". File info is read in a thread,
++ * then the queue is reordered in one go. */
++typedef struct
++{
++  ClapperMediaItem *item;
++  gchar *uri;
++  guint orig_index;
++  gboolean has_info;
++  gchar *name_key;
++  guint64 mtime;
++  goffset size;
++} SortEntry;
++
++typedef struct
++{
++  ClapperQueue *queue;
++  GArray *entries;
++  gchar *field;
++  gboolean descending;
++} SortData;
++
++static void
++_sort_data_free (SortData *data)
++{
++  guint i;
++
++  for (i = 0; i < data->entries->len; ++i) {
++    SortEntry *entry = &g_array_index (data->entries, SortEntry, i);
++
++    gst_object_unref (entry->item);
++    g_free (entry->uri);
++    g_free (entry->name_key);
++  }
++  g_array_unref (data->entries);
++  gst_object_unref (data->queue);
++  g_free (data->field);
++  g_free (data);
++}
++
++static gint
++_sort_entry_compare (gconstpointer a, gconstpointer b, gpointer user_data)
++{
++  const SortEntry *ea = a, *eb = b;
++  const SortData *data = user_data;
++  gint res = 0;
++
++  /* Items without file info (streams etc.) stay at the end in their order */
++  if (ea->has_info != eb->has_info)
++    return (ea->has_info) ? -1 : 1;
++
++  if (ea->has_info) {
++    if (strcmp (data->field, "date") == 0)
++      res = (ea->mtime > eb->mtime) - (ea->mtime < eb->mtime);
++    else if (strcmp (data->field, "size") == 0)
++      res = (ea->size > eb->size) - (ea->size < eb->size);
++    else
++      res = strcmp (ea->name_key, eb->name_key);
++
++    if (data->descending)
++      res = -res;
++
++    /* Ties are always broken by name A-Z */
++    if (res == 0)
++      res = strcmp (ea->name_key, eb->name_key);
++  }
++
++  if (res == 0)
++    res = (ea->orig_index > eb->orig_index) - (ea->orig_index < eb->orig_index);
++
++  return res;
++}
++
++static void
++_sort_in_thread (GTask *task, gpointer source G_GNUC_UNUSED,
++    SortData *data, GCancellable *cancellable G_GNUC_UNUSED)
++{
++  guint i;
++
++  for (i = 0; i < data->entries->len; ++i) {
++    SortEntry *entry = &g_array_index (data->entries, SortEntry, i);
++    GFile *file = g_file_new_for_uri (entry->uri);
++    GFileInfo *info;
++
++    if (g_file_is_native (file) && (info = g_file_query_info (file,
++        G_FILE_ATTRIBUTE_STANDARD_SIZE "," G_FILE_ATTRIBUTE_TIME_MODIFIED,
++        G_FILE_QUERY_INFO_NONE, NULL, NULL))) {
++      gchar *path = g_file_get_path (file);
++
++      entry->has_info = TRUE;
++      /* Name sort uses whole path, so files from
++       * subfolders stay grouped by folder */
++      entry->name_key = g_utf8_collate_key_for_filename (path, -1);
++      entry->mtime = g_file_info_get_attribute_uint64 (info, G_FILE_ATTRIBUTE_TIME_MODIFIED);
++      entry->size = g_file_info_get_size (info);
++
++      g_free (path);
++      g_object_unref (info);
++    }
++    g_object_unref (file);
++  }
++
++  g_array_sort_with_data (data->entries, _sort_entry_compare, data);
++  g_task_return_boolean (task, TRUE);
++}
++
++static void
++_apply_order (ClapperQueue *queue, GArray *entries, gboolean reverse)
++{
++  GPtrArray *order = g_ptr_array_sized_new (entries->len);
++  guint i;
++
++  for (i = 0; i < entries->len; ++i) {
++    guint from = (reverse) ? entries->len - 1 - i : i;
++    g_ptr_array_add (order, g_array_index (entries, SortEntry, from).item);
++  }
++
++  /* Fails only if queue changed meanwhile, then just leave it */
++  clapper_queue_reorder_items (queue, order);
++  g_ptr_array_unref (order);
++}
++
++static void
++_sort_done_cb (GObject *source G_GNUC_UNUSED, GAsyncResult *result, gpointer user_data G_GNUC_UNUSED)
++{
++  SortData *data = g_task_get_task_data (G_TASK (result));
++
++  if (g_task_propagate_boolean (G_TASK (result), NULL))
++    _apply_order (data->queue, data->entries, FALSE);
++}
++
++static void
++sort_queue (GSimpleAction *action, GVariant *param, gpointer user_data)
++{
++  GtkApplication *gtk_app = GTK_APPLICATION (user_data);
++  GtkWindow *window = gtk_application_get_active_window (gtk_app);
++  const gchar *mode = g_variant_get_string (param, NULL);
++  ClapperPlayer *player;
++  SortData *data;
++  guint i, n_items;
++
++  while (window && !CLAPPER_APP_IS_WINDOW (window))
++    window = gtk_window_get_transient_for (window);
++
++  if (!window)
++    return;
++
++  player = clapper_app_window_get_player (CLAPPER_APP_WINDOW (window));
++
++  data = g_new0 (SortData, 1);
++  data->queue = gst_object_ref (clapper_player_get_queue (player));
++
++  n_items = clapper_queue_get_n_items (data->queue);
++  data->entries = g_array_sized_new (FALSE, TRUE, sizeof (SortEntry), n_items);
++
++  for (i = 0; i < n_items; ++i) {
++    SortEntry entry = { 0, };
++
++    entry.item = clapper_queue_get_item (data->queue, i);
++    entry.uri = g_strdup (clapper_media_item_get_uri (entry.item));
++    entry.orig_index = i;
++    g_array_append_val (data->entries, entry);
++  }
++
++  if (n_items < 2) {
++    _sort_data_free (data);
++    return;
++  }
++
++  if (strcmp (mode, "reverse") == 0) {
++    _apply_order (data->queue, data->entries, TRUE);
++    _sort_data_free (data);
++  } else {
++    GTask *task;
++    const gchar *dash = strchr (mode, '-');
++
++    data->field = (dash) ? g_strndup (mode, dash - mode) : g_strdup (mode);
++    data->descending = (dash && strcmp (dash + 1, "desc") == 0);
++
++    task = g_task_new (NULL, NULL, _sort_done_cb, NULL);
++    g_task_set_task_data (task, data, (GDestroyNotify) _sort_data_free);
++    g_task_run_in_thread (task, (GTaskThreadFunc) (void (*) (void)) _sort_in_thread);
++    g_object_unref (task);
++  }
++}
++
++/* LOCAL: delete (trash or permanently) the currently playing file */
++typedef struct
++{
++  ClapperQueue *queue;
++  ClapperMediaItem *item;
++  GtkWindow *window;
++} DeleteData;
++
++static void
++_delete_data_free (DeleteData *data)
++{
++  gst_object_unref (data->queue);
++  gst_object_unref (data->item);
++  g_object_unref (data->window);
++  g_free (data);
++}
++
++static void
++_show_delete_error (GtkWindow *window, const gchar *heading, GError *error)
++{
++  AdwDialog *dialog = adw_alert_dialog_new (heading,
++      (error && error->message) ? error->message : NULL);
++
++  adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", _("Close"));
++  adw_dialog_present (dialog, GTK_WIDGET (window));
++}
++
++static gboolean
++_trash_file (GFile *file, GError **error)
++{
++  GFileInfo *info;
++  const gchar *host_path;
++  gboolean success = FALSE;
++
++  if (g_file_trash (file, NULL, error))
++    return TRUE;
++
++  /* Files shared through the document portal can not be trashed by
++   * the trash portal, try their real location if we can reach it */
++  if ((info = g_file_query_info (file, "xattr::document-portal.host-path",
++      G_FILE_QUERY_INFO_NONE, NULL, NULL))) {
++    if ((host_path = g_file_info_get_attribute_string (info, "xattr::document-portal.host-path"))
++        && host_path[0] == '/') {
++      GFile *host_file = g_file_new_for_path (host_path);
++
++      if (g_file_query_exists (host_file, NULL)) {
++        g_clear_error (error);
++        success = g_file_trash (host_file, NULL, error);
++      }
++      g_object_unref (host_file);
++    }
++    g_object_unref (info);
++  }
++
++  return success;
++}
++
++static void
++_delete_response_cb (AdwAlertDialog *dialog, const gchar *response, DeleteData *data)
++{
++  GFile *file;
++  GError *error = NULL;
++  gboolean permanent, success;
++
++  if (strcmp (response, "trash") != 0 && strcmp (response, "delete") != 0)
++    return;
++
++  permanent = (strcmp (response, "delete") == 0);
++  file = g_file_new_for_uri (clapper_media_item_get_uri (data->item));
++
++  /* Move playback away from the file first */
++  if (clapper_queue_item_is_current (data->queue, data->item)) {
++    if (!clapper_queue_select_next_item (data->queue)
++        && !clapper_queue_select_previous_item (data->queue))
++      clapper_queue_select_item (data->queue, NULL);
++  }
++
++  success = (permanent)
++      ? g_file_delete (file, NULL, &error)
++      : _trash_file (file, &error);
++
++  if (success) {
++    clapper_queue_remove_item (data->queue, data->item);
++  } else {
++    _show_delete_error (data->window, (permanent)
++        ? _("Could not delete file")
++        : _("Could not move file to trash, use “Delete Permanently” instead"), error);
++  }
++
++  g_clear_error (&error);
++  g_object_unref (file);
++}
++
++static void
++delete_current (GSimpleAction *action, GVariant *param, gpointer user_data)
++{
++  GtkApplication *gtk_app = GTK_APPLICATION (user_data);
++  GtkWindow *window = gtk_application_get_active_window (gtk_app);
++  ClapperPlayer *player;
++  ClapperQueue *queue;
++  ClapperMediaItem *item;
++  GFile *file;
++  AdwDialog *dialog;
++  DeleteData *data;
++  gchar *name, *body;
++
++  while (window && !CLAPPER_APP_IS_WINDOW (window))
++    window = gtk_window_get_transient_for (window);
++
++  if (!window)
++    return;
++
++  player = clapper_app_window_get_player (CLAPPER_APP_WINDOW (window));
++  queue = clapper_player_get_queue (player);
++
++  if (!(item = clapper_queue_get_current_item (queue)))
++    return;
++
++  file = g_file_new_for_uri (clapper_media_item_get_uri (item));
++
++  if (!g_file_is_native (file)) {
++    _show_delete_error (window, _("Only local files can be deleted"), NULL);
++    g_object_unref (file);
++    gst_object_unref (item);
++    return;
++  }
++
++  name = g_file_get_basename (file);
++  body = g_strdup_printf (_("“%s” will be removed from the playlist and deleted."), name);
++
++  dialog = adw_alert_dialog_new (_("Delete File?"), body);
++  adw_alert_dialog_add_responses (ADW_ALERT_DIALOG (dialog),
++      "cancel", _("Cancel"),
++      "delete", _("Delete Permanently"),
++      "trash", _("Move to Trash"),
++      NULL);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog),
++      "delete", ADW_RESPONSE_DESTRUCTIVE);
++  adw_alert_dialog_set_response_appearance (ADW_ALERT_DIALOG (dialog),
++      "trash", ADW_RESPONSE_SUGGESTED);
++  adw_alert_dialog_set_default_response (ADW_ALERT_DIALOG (dialog), "trash");
++  adw_alert_dialog_set_close_response (ADW_ALERT_DIALOG (dialog), "cancel");
++
++  data = g_new0 (DeleteData, 1);
++  data->queue = gst_object_ref (queue);
++  data->item = item; // takes ref
++  data->window = g_object_ref (window);
++
++  g_signal_connect_data (dialog, "response", G_CALLBACK (_delete_response_cb),
++      data, (GClosureNotify) (void (*) (void)) _delete_data_free, 0);
++
++  adw_dialog_present (dialog, GTK_WIDGET (window));
++
++  g_free (name);
++  g_free (body);
++  g_object_unref (file);
++}
++
+ static void
+ add_uri (GSimpleAction *action, GVariant *param, gpointer user_data)
+ {
+@@ -765,6 +1119,9 @@ clapper_app_application_constructed (GObject *object)
+   };
+   static const GActionEntry app_actions[] = {
+     { "add-files", add_files, NULL, NULL, NULL },
++    { "add-folder", add_folder, NULL, NULL, NULL },
++    { "sort-queue", sort_queue, "s", NULL, NULL },
++    { "delete-current", delete_current, NULL, NULL, NULL },
+     { "add-uri", add_uri, NULL, NULL, NULL },
+     { "clear-queue", clear_queue, NULL, NULL, NULL },
+     { "new-window", new_window, NULL, NULL, NULL },
+diff --git a/src/bin/clapper-app/clapper-app-file-dialog.c b/src/bin/clapper-app/clapper-app-file-dialog.c
+index 722cb751..153ab9ee 100644
+--- a/src/bin/clapper-app/clapper-app-file-dialog.c
++++ b/src/bin/clapper-app/clapper-app-file-dialog.c
+@@ -15,6 +15,7 @@
+  * along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#include <string.h>
+ #include <gio/gio.h>
+ 
+ #include "clapper-app-file-dialog.h"
+@@ -50,6 +51,183 @@ _open_files_cb (GtkFileDialog *dialog, GAsyncResult *result, GtkApplication *gtk
+   g_clear_object (&files_model);
+ }
+ 
++/* LOCAL: "Add Folder…" - recursively queue media files in natural order */
++
++#define FOLDER_MAX_DEPTH 32
++
++typedef struct
++{
++  GFile *file;
++  gchar *key;
++} FolderEntry;
++
++static void
++_folder_entry_free (FolderEntry *entry)
++{
++  g_object_unref (entry->file);
++  g_free (entry->key);
++  g_free (entry);
++}
++
++static gint
++_folder_entry_compare (gconstpointer a, gconstpointer b)
++{
++  const FolderEntry *ea = *(const FolderEntry **) a;
++  const FolderEntry *eb = *(const FolderEntry **) b;
++
++  return strcmp (ea->key, eb->key);
++}
++
++static gboolean
++_content_type_is_media (const gchar *content_type)
++{
++  if (!content_type)
++    return FALSE;
++
++  /* Playlists are reported as audio too, skip them */
++  if (strstr (content_type, "mpegurl") || strstr (content_type, "scpls")
++      || strstr (content_type, "x-ms-asx") || strstr (content_type, "xspf"))
++    return FALSE;
++
++  return (g_str_has_prefix (content_type, "video/")
++      || g_str_has_prefix (content_type, "audio/"));
++}
++
++static void
++_collect_media_files (GFile *dir, const gchar *rel_prefix, guint depth,
++    GPtrArray *entries, GCancellable *cancellable)
++{
++  GFileEnumerator *dir_enum;
++
++  if (depth > FOLDER_MAX_DEPTH)
++    return;
++
++  dir_enum = g_file_enumerate_children (dir,
++      G_FILE_ATTRIBUTE_STANDARD_NAME ","
++      G_FILE_ATTRIBUTE_STANDARD_TYPE ","
++      G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN ","
++      G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE,
++      G_FILE_QUERY_INFO_NONE, cancellable, NULL);
++
++  if (!dir_enum)
++    return;
++
++  while (TRUE) {
++    GFileInfo *info = NULL;
++    GFile *child = NULL;
++    const gchar *name;
++    gchar *rel_path;
++
++    if (!g_file_enumerator_iterate (dir_enum, &info, &child, cancellable, NULL) || !info)
++      break;
++
++    name = g_file_info_get_name (info);
++    if (name[0] == '.' || g_file_info_get_is_hidden (info))
++      continue;
++
++    rel_path = (rel_prefix)
++        ? g_build_filename (rel_prefix, name, NULL)
++        : g_strdup (name);
++
++    switch (g_file_info_get_file_type (info)) {
++      case G_FILE_TYPE_DIRECTORY:
++        _collect_media_files (child, rel_path, depth + 1, entries, cancellable);
++        break;
++      case G_FILE_TYPE_REGULAR:{
++        const gchar *content_type = g_file_info_get_attribute_string (info,
++            G_FILE_ATTRIBUTE_STANDARD_FAST_CONTENT_TYPE);
++
++        if (_content_type_is_media (content_type)
++            && !clapper_app_utils_is_subtitles_file (child)) {
++          FolderEntry *entry = g_new0 (FolderEntry, 1);
++
++          entry->file = g_object_ref (child);
++          entry->key = g_utf8_collate_key_for_filename (rel_path, -1);
++          g_ptr_array_add (entries, entry);
++        }
++        break;
++      }
++      default:
++        break;
++    }
++
++    g_free (rel_path);
++  }
++
++  g_object_unref (dir_enum);
++}
++
++static void
++_collect_folders_in_thread (GTask *task, gpointer source G_GNUC_UNUSED,
++    GListModel *folders, GCancellable *cancellable)
++{
++  GPtrArray *all_files = g_ptr_array_new_with_free_func (g_object_unref);
++  guint i, n_folders = g_list_model_get_n_items (folders);
++
++  for (i = 0; i < n_folders; ++i) {
++    GFile *folder = g_list_model_get_item (folders, i);
++    GPtrArray *entries = g_ptr_array_new_with_free_func ((GDestroyNotify) _folder_entry_free);
++    guint j;
++
++    _collect_media_files (folder, NULL, 0, entries, cancellable);
++    g_ptr_array_sort (entries, _folder_entry_compare);
++
++    for (j = 0; j < entries->len; ++j) {
++      FolderEntry *entry = g_ptr_array_index (entries, j);
++      g_ptr_array_add (all_files, g_object_ref (entry->file));
++    }
++
++    g_ptr_array_unref (entries);
++    g_object_unref (folder);
++  }
++
++  g_task_return_pointer (task, all_files, (GDestroyNotify) g_ptr_array_unref);
++}
++
++static void
++_folders_collected_cb (GObject *source G_GNUC_UNUSED, GAsyncResult *result, GtkApplication *gtk_app)
++{
++  GPtrArray *all_files = g_task_propagate_pointer (G_TASK (result), NULL);
++
++  if (all_files && all_files->len > 0) {
++    g_application_open (G_APPLICATION (gtk_app),
++        (GFile **) all_files->pdata, all_files->len, "add-only");
++  } else {
++    GtkWindow *window = gtk_application_get_active_window (gtk_app);
++    AdwDialog *dialog = adw_alert_dialog_new ("No Media Found",
++        "The selected folder does not contain any audio or video files.");
++
++    adw_alert_dialog_add_response (ADW_ALERT_DIALOG (dialog), "close", "Close");
++    adw_dialog_present (dialog, GTK_WIDGET (window));
++  }
++
++  g_clear_pointer (&all_files, g_ptr_array_unref);
++  g_object_unref (gtk_app);
++}
++
++static void
++_open_folders_cb (GtkFileDialog *dialog, GAsyncResult *result, GtkApplication *gtk_app)
++{
++  GError *error = NULL;
++  GListModel *folders = gtk_file_dialog_select_multiple_folders_finish (dialog, result, &error);
++
++  if (G_LIKELY (error == NULL)) {
++    GTask *task = g_task_new (NULL, NULL,
++        (GAsyncReadyCallback) _folders_collected_cb, g_object_ref (gtk_app));
++
++    g_task_set_task_data (task, folders, g_object_unref);
++    g_task_run_in_thread (task, (GTaskThreadFunc) (void (*) (void))
++        _collect_folders_in_thread);
++    g_object_unref (task);
++  } else {
++    if (error->domain != GTK_DIALOG_ERROR || error->code != GTK_DIALOG_ERROR_DISMISSED) {
++      g_printerr ("Error: %s\n",
++          (error->message) ? error->message : "Could not open folder dialog");
++    }
++    g_error_free (error);
++  }
++}
++
+ static void
+ _open_subtitles_cb (GtkFileDialog *dialog, GAsyncResult *result, ClapperMediaItem *item)
+ {
+@@ -159,6 +337,22 @@ clapper_app_file_dialog_open_files (GtkApplication *gtk_app)
+   g_object_unref (dialog);
+ }
+ 
++void
++clapper_app_file_dialog_open_folders (GtkApplication *gtk_app)
++{
++  GtkWindow *window = gtk_application_get_active_window (gtk_app);
++  GtkFileDialog *dialog = gtk_file_dialog_new ();
++
++  gtk_file_dialog_set_modal (dialog, TRUE);
++  gtk_file_dialog_set_title (dialog, "Add Folder");
++
++  gtk_file_dialog_select_multiple_folders (dialog, window, NULL,
++      (GAsyncReadyCallback) _open_folders_cb,
++      gtk_app);
++
++  g_object_unref (dialog);
++}
++
+ void
+ clapper_app_file_dialog_open_subtitles (GtkApplication *gtk_app, ClapperMediaItem *item)
+ {
+diff --git a/src/bin/clapper-app/clapper-app-file-dialog.h b/src/bin/clapper-app/clapper-app-file-dialog.h
+index 55befcb6..90e3f041 100644
+--- a/src/bin/clapper-app/clapper-app-file-dialog.h
++++ b/src/bin/clapper-app/clapper-app-file-dialog.h
+@@ -27,6 +27,9 @@ G_BEGIN_DECLS
+ G_GNUC_INTERNAL
+ void clapper_app_file_dialog_open_files (GtkApplication *gtk_app);
+ 
++G_GNUC_INTERNAL
++void clapper_app_file_dialog_open_folders (GtkApplication *gtk_app);
++
+ G_GNUC_INTERNAL
+ void clapper_app_file_dialog_open_subtitles (GtkApplication *gtk_app, ClapperMediaItem *item);
+ 
+diff --git a/src/bin/clapper-app/clapper-app-queue-list.c b/src/bin/clapper-app/clapper-app-queue-list.c
+index 2c22f1f1..65e564a4 100644
+--- a/src/bin/clapper-app/clapper-app-queue-list.c
++++ b/src/bin/clapper-app/clapper-app-queue-list.c
+@@ -379,6 +379,28 @@ _queue_progression_mode_transform_from_func (GBinding *binding, const GValue *fr
+   return TRUE;
+ }
+ 
++/* LOCAL: after the whole queue was reordered (sorting), scroll to top */
++static void
++_scroll_to_top_cb (ClapperAppQueueList *self)
++{
++  GtkSelectionModel *model = gtk_list_view_get_model (GTK_LIST_VIEW (self->list_view));
++
++  if (model && g_list_model_get_n_items (G_LIST_MODEL (model)) > 0)
++    gtk_list_view_scroll_to (GTK_LIST_VIEW (self->list_view), 0, GTK_LIST_SCROLL_NONE, NULL);
++
++  g_object_unref (self);
++}
++
++static void
++_selection_items_changed_cb (GListModel *model, guint position, guint removed,
++    guint added, ClapperAppQueueList *self)
++{
++  guint n_items = g_list_model_get_n_items (model);
++
++  if (position == 0 && removed == added && added == n_items && n_items > 1)
++    g_idle_add_once ((GSourceOnceFunc) _scroll_to_top_cb, g_object_ref (self));
++}
++
+ static void
+ clapper_app_queue_list_realize (GtkWidget *widget)
+ {
+@@ -395,6 +417,8 @@ clapper_app_queue_list_realize (GtkWidget *widget)
+ 
+     g_signal_connect (selection, "item-selected",
+         G_CALLBACK (_item_selected_cb), self);
++    g_signal_connect_object (selection, "items-changed",
++        G_CALLBACK (_selection_items_changed_cb), self, G_CONNECT_DEFAULT);
+ 
+     self->queue_progression_binding = g_object_bind_property_full (queue, "progression-mode",
+         self->progression_drop_down, "selected", G_BINDING_SYNC_CREATE | G_BINDING_BIDIRECTIONAL,
+diff --git a/src/bin/clapper-app/clapper-app-window.c b/src/bin/clapper-app/clapper-app-window.c
+index ed5c5be8..58b4d281 100644
+--- a/src/bin/clapper-app/clapper-app-window.c
++++ b/src/bin/clapper-app/clapper-app-window.c
+@@ -64,6 +64,10 @@ struct _ClapperAppWindow
+   GSettings *settings;
+ 
+   guint seek_timeout;
++
++  /* LOCAL: live preview while seeking */
++  guint preview_timeout;
++  gint64 last_preview_time;
+   guint resize_tick_id;
+ 
+   gboolean key_held;
+@@ -597,6 +601,8 @@ _begin_seek_operation (ClapperAppWindow *self)
+ static void
+ _end_seek_operation (ClapperAppWindow *self)
+ {
++  g_clear_handle_id (&self->preview_timeout, g_source_remove);
++
+   if (self->seeking && self->current_duration > 0) {
+     ClapperPlayer *player = clapper_gtk_av_get_player (
+         CLAPPER_GTK_AV_CAST (self->video));
+@@ -616,10 +622,56 @@ _end_seek_operation (ClapperAppWindow *self)
+   self->seeking = FALSE;
+ }
+ 
++/* LOCAL: show the frame at pending position while seeking (taps, hold,
++ * keys, touchpad). Fast keyframe seeks, throttled; the exact seek
++ * still happens when seeking ends. */
++#define PREVIEW_MIN_INTERVAL (150 * G_TIME_SPAN_MILLISECOND)
++
++static void
++_do_preview_seek (ClapperAppWindow *self)
++{
++  ClapperPlayer *player;
++
++  if (!self->seeking)
++    return;
++
++  player = clapper_gtk_av_get_player (CLAPPER_GTK_AV_CAST (self->video));
++  clapper_player_seek_custom (player, self->pending_position, CLAPPER_PLAYER_SEEK_METHOD_FAST);
++  self->last_preview_time = g_get_monotonic_time ();
++}
++
++static void
++_preview_timeout_cb (ClapperAppWindow *self)
++{
++  self->preview_timeout = 0;
++  _do_preview_seek (self);
++}
++
++static void
++_schedule_preview_seek (ClapperAppWindow *self)
++{
++  gint64 elapsed = g_get_monotonic_time () - self->last_preview_time;
++
++  if (self->preview_timeout)
++    return; // will use latest pending position when fired
++
++  if (elapsed >= PREVIEW_MIN_INTERVAL) {
++    _do_preview_seek (self);
++  } else {
++    self->preview_timeout = g_timeout_add_once (
++        (PREVIEW_MIN_INTERVAL - elapsed) / G_TIME_SPAN_MILLISECOND + 1,
++        (GSourceOnceFunc) _preview_timeout_cb, self);
++  }
++}
++
+ static void
+ _announce_current_seek_position (ClapperAppWindow *self, gboolean forward)
+ {
+-  gchar *position_str = g_strdup_printf (
++  gchar *position_str;
++
++  _schedule_preview_seek (self);
++
++  position_str = g_strdup_printf (
+       "%" CLAPPER_TIME_FORMAT " / %" CLAPPER_TIME_FORMAT,
+       CLAPPER_TIME_ARGS (self->pending_position),
+       CLAPPER_TIME_ARGS (self->current_duration));
+@@ -971,6 +1023,11 @@ key_pressed_cb (GtkEventControllerKey *controller, guint keyval,
+       if (!self->key_held && (state & GDK_MODIFIER_MASK) == 0)
+         gtk_widget_activate_action (self->video, "av.toggle-mute", NULL);
+       break;
++    case GDK_KEY_Delete:
++      /* LOCAL: delete current file (asks first) */
++      if (!self->key_held && (state & GDK_MODIFIER_MASK) == 0)
++        gtk_widget_activate_action (GTK_WIDGET (self), "app.delete-current", NULL);
++      break;
+     case GDK_KEY_p:
+       if (!self->key_held && (state & GDK_MODIFIER_MASK) == 0)
+         _handle_progression_key_press (self);
+@@ -1377,6 +1434,7 @@ clapper_app_window_dispose (GObject *object)
+   }
+ 
+   g_clear_handle_id (&self->seek_timeout, g_source_remove);
++  g_clear_handle_id (&self->preview_timeout, g_source_remove);
+ 
+   gtk_widget_dispose_template (GTK_WIDGET (object), CLAPPER_APP_TYPE_WINDOW);
+ 
+diff --git a/src/bin/clapper-app/ui/clapper-app-headerbar.ui b/src/bin/clapper-app/ui/clapper-app-headerbar.ui
+index 5c15f04e..c53f063a 100644
+--- a/src/bin/clapper-app/ui/clapper-app-headerbar.ui
++++ b/src/bin/clapper-app/ui/clapper-app-headerbar.ui
+@@ -184,6 +184,12 @@
+         <attribute name="action">app.new-window</attribute>
+       </item>
+     </section>
++    <section>
++      <item>
++        <attribute name="label" translatable="yes">Delete Playing File…</attribute>
++        <attribute name="action">app.delete-current</attribute>
++      </item>
++    </section>
+     <section>
+       <item>
+         <attribute name="label" translatable="yes">Preferences</attribute>
+diff --git a/src/bin/clapper-app/ui/clapper-app-initial-state.ui b/src/bin/clapper-app/ui/clapper-app-initial-state.ui
+index a6173115..173bd380 100644
+--- a/src/bin/clapper-app/ui/clapper-app-initial-state.ui
++++ b/src/bin/clapper-app/ui/clapper-app-initial-state.ui
+@@ -60,6 +60,15 @@
+                 </style>
+               </object>
+             </child>
++            <child>
++              <object class="GtkButton">
++                <property name="label" translatable="yes">Add Folder…</property>
++                <property name="action-name">app.add-folder</property>
++                <style>
++                  <class name="pill"/>
++                </style>
++              </object>
++            </child>
+             <child>
+               <object class="GtkButton">
+                 <property name="label" translatable="yes">Add URI…</property>
+diff --git a/src/bin/clapper-app/ui/clapper-app-queue-list.ui b/src/bin/clapper-app/ui/clapper-app-queue-list.ui
+index 577adad4..68d9993a 100644
+--- a/src/bin/clapper-app/ui/clapper-app-queue-list.ui
++++ b/src/bin/clapper-app/ui/clapper-app-queue-list.ui
+@@ -178,11 +178,55 @@
+         <attribute name="label" translatable="yes">Add Files…</attribute>
+         <attribute name="action">app.add-files</attribute>
+       </item>
++      <item>
++        <attribute name="label" translatable="yes">Add Folder…</attribute>
++        <attribute name="action">app.add-folder</attribute>
++      </item>
+       <item>
+         <attribute name="label" translatable="yes">Add URI…</attribute>
+         <attribute name="action">app.add-uri</attribute>
+       </item>
+     </section>
++    <section>
++      <submenu>
++        <attribute name="label" translatable="yes">Sort</attribute>
++        <item>
++          <attribute name="label" translatable="yes">Name (A–Z)</attribute>
++          <attribute name="action">app.sort-queue</attribute>
++          <attribute name="target">name-asc</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">Name (Z–A)</attribute>
++          <attribute name="action">app.sort-queue</attribute>
++          <attribute name="target">name-desc</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">Newest First</attribute>
++          <attribute name="action">app.sort-queue</attribute>
++          <attribute name="target">date-desc</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">Oldest First</attribute>
++          <attribute name="action">app.sort-queue</attribute>
++          <attribute name="target">date-asc</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">Largest First</attribute>
++          <attribute name="action">app.sort-queue</attribute>
++          <attribute name="target">size-desc</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">Smallest First</attribute>
++          <attribute name="action">app.sort-queue</attribute>
++          <attribute name="target">size-asc</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">Reverse Order</attribute>
++          <attribute name="action">app.sort-queue</attribute>
++          <attribute name="target">reverse</attribute>
++        </item>
++      </submenu>
++    </section>
+     <section>
+       <item>
+         <attribute name="label" translatable="yes">Clear Queue</attribute>
+diff --git a/src/lib/clapper-gtk/clapper-gtk-next-item-button.c b/src/lib/clapper-gtk/clapper-gtk-next-item-button.c
+index 1087aa2b..443e442f 100644
+--- a/src/lib/clapper-gtk/clapper-gtk-next-item-button.c
++++ b/src/lib/clapper-gtk/clapper-gtk-next-item-button.c
+@@ -36,6 +36,7 @@ struct _ClapperGtkNextItemButton
+ 
+   GBinding *n_items_binding;
+   GBinding *current_index_binding;
++  GBinding *progression_binding;
+ };
+ 
+ #define parent_class clapper_gtk_next_item_button_parent_class
+@@ -56,6 +57,11 @@ _transform_sensitive_func (GBinding *binding, const GValue *from_value,
+ 
+   can_skip = (current_index != CLAPPER_QUEUE_INVALID_POSITION
+       && current_index < clapper_queue_get_n_items (queue) - 1);
++
++  /* LOCAL: in shuffle mode skipping is always possible */
++  if (!can_skip && clapper_queue_get_n_items (queue) > 1
++      && clapper_queue_get_progression_mode (queue) == CLAPPER_QUEUE_PROGRESSION_SHUFFLE)
++    can_skip = (current_index != CLAPPER_QUEUE_INVALID_POSITION);
+   gst_object_unref (queue);
+ 
+   g_value_set_boolean (to_value, can_skip);
+@@ -98,6 +104,10 @@ clapper_gtk_next_item_button_map (GtkWidget *widget)
+         self, "sensitive", G_BINDING_DEFAULT, // Since we sync below, no need to do it twice
+         (GBindingTransformFunc) _transform_sensitive_func,
+         NULL, self, NULL);
++    self->progression_binding = g_object_bind_property_full (queue, "progression-mode",
++        self, "sensitive", G_BINDING_DEFAULT,
++        (GBindingTransformFunc) _transform_sensitive_func,
++        NULL, self, NULL);
+     self->current_index_binding = g_object_bind_property_full (queue, "current-index",
+         self, "sensitive", G_BINDING_SYNC_CREATE,
+         (GBindingTransformFunc) _transform_sensitive_func,
+@@ -114,6 +124,7 @@ clapper_gtk_next_item_button_unmap (GtkWidget *widget)
+ 
+   g_clear_pointer (&self->n_items_binding, g_binding_unbind);
+   g_clear_pointer (&self->current_index_binding, g_binding_unbind);
++  g_clear_pointer (&self->progression_binding, g_binding_unbind);
+ 
+   GTK_WIDGET_CLASS (parent_class)->unmap (widget);
+ }
+diff --git a/src/lib/clapper-gtk/clapper-gtk-previous-item-button.c b/src/lib/clapper-gtk/clapper-gtk-previous-item-button.c
+index f6153860..68e637ad 100644
+--- a/src/lib/clapper-gtk/clapper-gtk-previous-item-button.c
++++ b/src/lib/clapper-gtk/clapper-gtk-previous-item-button.c
+@@ -36,6 +36,7 @@ struct _ClapperGtkPreviousItemButton
+ 
+   GBinding *n_items_binding;
+   GBinding *current_index_binding;
++  GBinding *progression_binding;
+ };
+ 
+ #define parent_class clapper_gtk_previous_item_button_parent_class
+@@ -56,6 +57,11 @@ _transform_sensitive_func (GBinding *binding, const GValue *from_value,
+ 
+   can_skip = (current_index != CLAPPER_QUEUE_INVALID_POSITION
+       && current_index > 0);
++
++  /* LOCAL: in shuffle mode skipping is always possible */
++  if (!can_skip && clapper_queue_get_n_items (queue) > 1
++      && clapper_queue_get_progression_mode (queue) == CLAPPER_QUEUE_PROGRESSION_SHUFFLE)
++    can_skip = (current_index != CLAPPER_QUEUE_INVALID_POSITION);
+   gst_object_unref (queue);
+ 
+   g_value_set_boolean (to_value, can_skip);
+@@ -98,6 +104,10 @@ clapper_gtk_previous_item_button_map (GtkWidget *widget)
+         self, "sensitive", G_BINDING_DEFAULT, // Since we sync below, no need to do it twice
+         (GBindingTransformFunc) _transform_sensitive_func,
+         NULL, self, NULL);
++    self->progression_binding = g_object_bind_property_full (queue, "progression-mode",
++        self, "sensitive", G_BINDING_DEFAULT,
++        (GBindingTransformFunc) _transform_sensitive_func,
++        NULL, self, NULL);
+     self->current_index_binding = g_object_bind_property_full (queue, "current-index",
+         self, "sensitive", G_BINDING_SYNC_CREATE,
+         (GBindingTransformFunc) _transform_sensitive_func,
+@@ -114,6 +124,7 @@ clapper_gtk_previous_item_button_unmap (GtkWidget *widget)
+ 
+   g_clear_pointer (&self->n_items_binding, g_binding_unbind);
+   g_clear_pointer (&self->current_index_binding, g_binding_unbind);
++  g_clear_pointer (&self->progression_binding, g_binding_unbind);
+ 
+   GTK_WIDGET_CLASS (parent_class)->unmap (widget);
+ }
+diff --git a/src/lib/clapper-gtk/clapper-gtk-video.c b/src/lib/clapper-gtk/clapper-gtk-video.c
+index 7b1b666c..3c7f047e 100644
+--- a/src/lib/clapper-gtk/clapper-gtk-video.c
++++ b/src/lib/clapper-gtk/clapper-gtk-video.c
+@@ -86,14 +86,144 @@
+ 
+ #define MIN_MOTION_DELAY 100000
+ 
++/* LOCAL: touch tweaks */
++#define SEEK_MODE_TIMEOUT 1000          // ms after last edge seek where single taps keep seeking
++#define SWIPE_MIN_DISTANCE 80.0         // px, also at least SWIPE_MIN_FRACTION of width
++#define SWIPE_MIN_FRACTION 0.12
++#define MT_MAX_START_SPREAD (250 * G_TIME_SPAN_MILLISECOND)
++#define MT_MAX_TAP_DURATION (400 * G_TIME_SPAN_MILLISECOND)
++#define MT_MAX_DOUBLE_GAP (550 * G_TIME_SPAN_MILLISECOND)
++#define MT_MAX_MOVE 30.0
++#define HOLD_SEEK_DELAY 350             // ms the 2nd tap must be held to start continuous seeking
++#define HOLD_SEEK_INTERVAL 200          // ms between seek steps while held
++#define HOLD_SEEK_FAST_INTERVAL 100     // ms between steps after HOLD_SEEK_FAST_AFTER
++#define HOLD_SEEK_FAST_AFTER (2 * G_TIME_SPAN_SECOND)
++
+ #define GST_CAT_DEFAULT clapper_gtk_video_debug
+ GST_DEBUG_CATEGORY_STATIC (GST_CAT_DEFAULT);
+ 
++/* LOCAL: pinch to zoom. A tiny container that draws its child
++ * scaled and panned (clipped to its own size). */
++#define ZOOM_MAX 10.0
++#define ZOOM_SNAP 1.05 // below this zoom snaps back to 1.0
++
++#define CLAPPER_GTK_TYPE_ZOOM_BIN (clapper_gtk_zoom_bin_get_type ())
++G_DECLARE_FINAL_TYPE (ClapperGtkZoomBin, clapper_gtk_zoom_bin, CLAPPER_GTK, ZOOM_BIN, GtkWidget)
++
++struct _ClapperGtkZoomBin
++{
++  GtkWidget parent;
++
++  GtkWidget *child;
++  gdouble zoom, pan_x, pan_y;
++};
++
++G_DEFINE_FINAL_TYPE (ClapperGtkZoomBin, clapper_gtk_zoom_bin, GTK_TYPE_WIDGET)
++
++static void
++_zoom_bin_clamp_pan (ClapperGtkZoomBin *self, gint width, gint height)
++{
++  gdouble max_x = MAX (0, (width * self->zoom - width) / 2.);
++  gdouble max_y = MAX (0, (height * self->zoom - height) / 2.);
++
++  self->pan_x = CLAMP (self->pan_x, -max_x, max_x);
++  self->pan_y = CLAMP (self->pan_y, -max_y, max_y);
++}
++
++static void
++clapper_gtk_zoom_bin_measure (GtkWidget *widget, GtkOrientation orientation, gint for_size,
++    gint *minimum, gint *natural, gint *minimum_baseline, gint *natural_baseline)
++{
++  ClapperGtkZoomBin *self = CLAPPER_GTK_ZOOM_BIN (widget);
++
++  if (self->child) {
++    gtk_widget_measure (self->child, orientation, for_size,
++        minimum, natural, minimum_baseline, natural_baseline);
++  } else {
++    *minimum = *natural = 0;
++  }
++}
++
++static void
++clapper_gtk_zoom_bin_size_allocate (GtkWidget *widget, gint width, gint height, gint baseline)
++{
++  ClapperGtkZoomBin *self = CLAPPER_GTK_ZOOM_BIN (widget);
++  GskTransform *transform = NULL;
++
++  if (!self->child)
++    return;
++
++  _zoom_bin_clamp_pan (self, width, height);
++
++  if (self->zoom > 1.0) {
++    transform = gsk_transform_translate (NULL, &GRAPHENE_POINT_INIT (
++        width * (1. - self->zoom) / 2. + self->pan_x,
++        height * (1. - self->zoom) / 2. + self->pan_y));
++    transform = gsk_transform_scale (transform, self->zoom, self->zoom);
++  }
++
++  gtk_widget_allocate (self->child, width, height, baseline, transform);
++}
++
++static void
++clapper_gtk_zoom_bin_dispose (GObject *object)
++{
++  ClapperGtkZoomBin *self = CLAPPER_GTK_ZOOM_BIN (object);
++
++  g_clear_pointer (&self->child, gtk_widget_unparent);
++
++  G_OBJECT_CLASS (clapper_gtk_zoom_bin_parent_class)->dispose (object);
++}
++
++static void
++clapper_gtk_zoom_bin_init (ClapperGtkZoomBin *self)
++{
++  self->zoom = 1.0;
++  gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_HIDDEN);
++}
++
++static void
++clapper_gtk_zoom_bin_class_init (ClapperGtkZoomBinClass *klass)
++{
++  GObjectClass *gobject_class = (GObjectClass *) klass;
++  GtkWidgetClass *widget_class = (GtkWidgetClass *) klass;
++
++  gobject_class->dispose = clapper_gtk_zoom_bin_dispose;
++  widget_class->measure = clapper_gtk_zoom_bin_measure;
++  widget_class->size_allocate = clapper_gtk_zoom_bin_size_allocate;
++}
++
++static void
++_zoom_bin_set_child (ClapperGtkZoomBin *self, GtkWidget *child)
++{
++  g_clear_pointer (&self->child, gtk_widget_unparent);
++
++  if (child) {
++    self->child = child;
++    gtk_widget_set_parent (child, GTK_WIDGET (self));
++  }
++  gtk_widget_queue_resize (GTK_WIDGET (self));
++}
++
++static void
++_zoom_bin_set_view (ClapperGtkZoomBin *self, gdouble zoom, gdouble pan_x, gdouble pan_y)
++{
++  self->zoom = CLAMP (zoom, 1.0, ZOOM_MAX);
++  self->pan_x = pan_x;
++  self->pan_y = pan_y;
++
++  if (self->zoom <= 1.0)
++    self->pan_x = self->pan_y = 0;
++
++  gtk_widget_queue_allocate (GTK_WIDGET (self));
++}
++
+ struct _ClapperGtkVideo
+ {
+   ClapperGtkAv parent;
+ 
+   GtkWidget *overlay;
++  GtkWidget *zoom_bin; // LOCAL
+   GtkWidget *status;
+   GtkWidget *buffering_animation;
+ 
+@@ -120,6 +250,36 @@ struct _ClapperGtkVideo
+   gboolean touching;
+   gint64 last_motion_time;
+   gboolean pending_toggle_play;
++
++  /* LOCAL: edge seek mode */
++  gint seek_mode_dir; // 0 = off, 1 = forward, -1 = backward
++  guint seek_mode_timeout;
++
++  /* LOCAL: double tap and hold = continuous seeking */
++  guint hold_timeout;
++  gboolean hold_seeking, hold_ended, hold_fast;
++  gboolean hold_forward;
++  gint64 hold_start;
++
++  /* LOCAL: swipe to switch items (or pan when zoomed) */
++  GtkGesture *swipe_gesture;
++  gboolean swiping, panning;
++
++  /* LOCAL: two finger double tap to switch items */
++  GdkEventSequence *mt_seq[2];
++  gdouble mt_x0[2], mt_y0[2];
++  guint mt_active, mt_seen;
++  gboolean mt_valid, mt_block;
++  gint64 mt_start_time;
++  gint64 mt_last_tap_time;
++  gint mt_last_side;
++
++  /* LOCAL: pinch to zoom */
++  GtkGesture *zoom_gesture;
++  gboolean zooming;
++  gdouble zoom_start, pan_start_x, pan_start_y;
++  gdouble zoom_center_x, zoom_center_y;
++  gdouble pan_drag_x, pan_drag_y;
+ };
+ 
+ static void
+@@ -567,6 +727,11 @@ drop_motion_leave_cb (GtkDropControllerMotion *drop_motion, ClapperGtkVideo *sel
+   _handle_motion_leave (self);
+ }
+ 
++/* LOCAL: forward declarations */
++static gboolean _edge_seek_available (ClapperGtkVideo *self, gboolean *forward);
++static void _hold_start_cb (ClapperGtkVideo *self);
++static gboolean _stop_hold_seek (ClapperGtkVideo *self);
++
+ static void
+ left_click_pressed_cb (GtkGestureClick *click, gint n_press,
+     gdouble x, gdouble y, ClapperGtkVideo *self)
+@@ -584,6 +749,20 @@ left_click_pressed_cb (GtkGestureClick *click, gint n_press,
+   self->x = x;
+   self->y = y;
+   self->is_touch = (device && gdk_device_get_source (device) == GDK_SOURCE_TOUCHSCREEN);
++
++  /* LOCAL: second tap of an edge double tap (or any tap on the same edge
++   * in seek mode) starts continuous seeking when held */
++  _stop_hold_seek (self);
++  if (self->is_touch && !self->mt_block) {
++    gboolean forward = FALSE;
++
++    if (_edge_seek_available (self, &forward)
++        && (n_press >= 2 || self->seek_mode_dir == ((forward) ? 1 : -1))) {
++      self->hold_forward = forward;
++      self->hold_timeout = g_timeout_add_once (HOLD_SEEK_DELAY,
++          (GSourceOnceFunc) _hold_start_cb, self);
++    }
++  }
+ }
+ 
+ static gboolean
+@@ -610,6 +789,103 @@ _touch_in_lr_area (ClapperGtkVideo *self, gboolean *forward)
+   return in_area;
+ }
+ 
++/* LOCAL: whether a tap at current coords can request edge seeking */
++static gboolean
++_edge_seek_available (ClapperGtkVideo *self, gboolean *forward)
++{
++  return (_touch_in_lr_area (self, forward)
++      && !_is_on_leading_overlay (self, CLAPPER_GTK_VIDEO_ACTION_SEEK_REQUEST)
++      && g_signal_handler_find (self, G_SIGNAL_MATCH_ID,
++          signals[SIGNAL_SEEK_REQUEST], 0, NULL, NULL, NULL) != 0);
++}
++
++static void
++_seek_mode_timeout_cb (ClapperGtkVideo *self)
++{
++  GST_LOG_OBJECT (self, "Seek mode ended");
++
++  self->seek_mode_timeout = 0;
++  self->seek_mode_dir = 0;
++}
++
++/* LOCAL: emit seek request and keep "seek mode" alive, so following
++ * single taps on the same edge continue seeking instead of pausing */
++static void
++_emit_edge_seek (ClapperGtkVideo *self, gboolean forward)
++{
++  self->pending_toggle_play = FALSE;
++  self->seek_mode_dir = (forward) ? 1 : -1;
++
++  g_clear_handle_id (&self->seek_mode_timeout, g_source_remove);
++  self->seek_mode_timeout = g_timeout_add_once (SEEK_MODE_TIMEOUT,
++      (GSourceOnceFunc) _seek_mode_timeout_cb, self);
++
++  g_signal_emit (self, signals[SIGNAL_SEEK_REQUEST], 0, forward);
++}
++
++static gboolean _hold_repeat_cb (ClapperGtkVideo *self);
++
++static void
++_schedule_hold_repeat (ClapperGtkVideo *self, guint interval)
++{
++  g_clear_handle_id (&self->hold_timeout, g_source_remove);
++  self->hold_timeout = g_timeout_add (interval, (GSourceFunc) _hold_repeat_cb, self);
++}
++
++static gboolean
++_hold_repeat_cb (ClapperGtkVideo *self)
++{
++  _emit_edge_seek (self, self->hold_forward);
++
++  if (!self->hold_fast && g_get_monotonic_time () - self->hold_start >= HOLD_SEEK_FAST_AFTER) {
++    self->hold_fast = TRUE;
++    self->hold_timeout = 0;
++    _schedule_hold_repeat (self, HOLD_SEEK_FAST_INTERVAL);
++    return G_SOURCE_REMOVE;
++  }
++
++  return G_SOURCE_CONTINUE;
++}
++
++static void
++_hold_start_cb (ClapperGtkVideo *self)
++{
++  GST_LOG_OBJECT (self, "Hold seeking started");
++
++  self->hold_timeout = 0;
++  self->hold_seeking = TRUE;
++  self->hold_fast = FALSE;
++  self->hold_start = g_get_monotonic_time ();
++
++  _emit_edge_seek (self, self->hold_forward);
++  _schedule_hold_repeat (self, HOLD_SEEK_INTERVAL);
++}
++
++/* Returns whether continuous seeking was running */
++static gboolean
++_stop_hold_seek (ClapperGtkVideo *self)
++{
++  gboolean was_seeking = self->hold_seeking;
++
++  g_clear_handle_id (&self->hold_timeout, g_source_remove);
++  self->hold_seeking = FALSE;
++
++  if (was_seeking)
++    GST_LOG_OBJECT (self, "Hold seeking stopped");
++
++  return was_seeking;
++}
++
++static void
++_switch_item (ClapperGtkVideo *self, gboolean forward)
++{
++  GST_DEBUG_OBJECT (self, "Gesture switch to %s item", (forward) ? "next" : "previous");
++
++  self->pending_toggle_play = FALSE;
++  gtk_widget_activate_action (GTK_WIDGET (self),
++      (forward) ? "av.next-item" : "av.previous-item", NULL);
++}
++
+ static inline void
+ _handle_single_click (ClapperGtkVideo *self, GtkGestureClick *click)
+ {
+@@ -619,7 +895,21 @@ _handle_single_click (ClapperGtkVideo *self, GtkGestureClick *click)
+    * by upstream elements (maybe use sequence claiming for that?) */
+ 
+   switch (gdk_device_get_source (device)) {
+-    case GDK_SOURCE_TOUCHSCREEN:
++    case GDK_SOURCE_TOUCHSCREEN:{
++      gboolean forward = FALSE;
++
++      /* LOCAL: taps on screen edges never toggle play. In seek mode
++       * they continue seeking, otherwise they only reveal overlays. */
++      if (_edge_seek_available (self, &forward)) {
++        if (self->seek_mode_dir == ((forward) ? 1 : -1)) {
++          _emit_edge_seek (self, forward);
++        } else if (!self->reveal) {
++          _set_reveal_fading_overlays (self, TRUE);
++        }
++        gtk_gesture_set_state (GTK_GESTURE (click), GTK_EVENT_SEQUENCE_CLAIMED);
++        break;
++      }
++
+       /* First tap should only reveal overlays if fading/faded */
+       if (!self->reveal && !_is_on_leading_overlay (self, CLAPPER_GTK_VIDEO_ACTION_REVEAL_OVERLAYS)) {
+         _set_reveal_fading_overlays (self, TRUE);
+@@ -627,6 +917,7 @@ _handle_single_click (ClapperGtkVideo *self, GtkGestureClick *click)
+         break;
+       }
+       G_GNUC_FALLTHROUGH;
++    }
+     default:
+       if (!_is_on_leading_overlay (self, CLAPPER_GTK_VIDEO_ACTION_TOGGLE_PLAY)) {
+         self->pending_toggle_play = TRUE;
+@@ -644,11 +935,8 @@ _handle_double_click (ClapperGtkVideo *self, GtkGestureClick *click)
+   if (self->is_touch) {
+     gboolean forward = FALSE;
+ 
+-    if (_touch_in_lr_area (self, &forward)
+-        && !_is_on_leading_overlay (self, CLAPPER_GTK_VIDEO_ACTION_SEEK_REQUEST)
+-        && g_signal_handler_find (self, G_SIGNAL_MATCH_ID,
+-           signals[SIGNAL_SEEK_REQUEST], 0, NULL, NULL, NULL) != 0) {
+-      g_signal_emit (self, signals[SIGNAL_SEEK_REQUEST], 0, forward);
++    if (_edge_seek_available (self, &forward)) {
++      _emit_edge_seek (self, forward);
+       handled = TRUE;
+     }
+   }
+@@ -667,9 +955,8 @@ _handle_nth_click (ClapperGtkVideo *self, GtkGestureClick *click)
+ {
+   gboolean forward = FALSE;
+ 
+-  if (_touch_in_lr_area (self, &forward)
+-      && !_is_on_leading_overlay (self, CLAPPER_GTK_VIDEO_ACTION_SEEK_REQUEST)) {
+-    g_signal_emit (self, signals[SIGNAL_SEEK_REQUEST], 0, forward);
++  if (_edge_seek_available (self, &forward)) {
++    _emit_edge_seek (self, forward);
+     gtk_gesture_set_state (GTK_GESTURE (click), GTK_EVENT_SEQUENCE_CLAIMED);
+   }
+ }
+@@ -685,6 +972,23 @@ left_click_released_cb (GtkGestureClick *click, gint n_press,
+     return;
+   }
+ 
++  /* LOCAL: finger lifted after hold seeking, nothing more to do */
++  if (self->hold_ended) {
++    self->hold_ended = FALSE;
++    self->pending_toggle_play = FALSE;
++    gtk_gesture_set_state (GTK_GESTURE (click), GTK_EVENT_SEQUENCE_CLAIMED);
++    if (self->revealed)
++      _reset_fade_timeout (self);
++    return;
++  }
++
++  /* LOCAL: part of a two finger gesture */
++  if (self->mt_block) {
++    GST_LOG_OBJECT (self, "Ignoring click release during multi touch");
++    self->pending_toggle_play = FALSE;
++    return;
++  }
++
+   self->x = x;
+   self->y = y;
+ 
+@@ -710,12 +1014,332 @@ left_click_stopped_cb (GtkGestureClick *click, ClapperGtkVideo *self)
+ {
+   GST_LOG_OBJECT (self, "Left click stopped");
+ 
+-  if (self->pending_toggle_play) {
++  if (self->pending_toggle_play && !self->mt_block) {
+     toggle_play_action_cb (GTK_WIDGET (self), NULL, NULL);
+     self->pending_toggle_play = FALSE;
+   }
+ }
+ 
++/* LOCAL: horizontal swipe on video switches to next/previous item */
++static inline ClapperGtkZoomBin *
++_zoom_bin (ClapperGtkVideo *self)
++{
++  return CLAPPER_GTK_ZOOM_BIN (self->zoom_bin);
++}
++
++static void
++swipe_begin_cb (GtkGestureDrag *drag, gdouble x, gdouble y, ClapperGtkVideo *self)
++{
++  gdouble old_x = self->x, old_y = self->y;
++  gboolean on_overlay;
++
++  self->swiping = FALSE;
++  self->panning = FALSE;
++  self->pan_drag_x = _zoom_bin (self)->pan_x;
++  self->pan_drag_y = _zoom_bin (self)->pan_y;
++
++  self->x = x;
++  self->y = y;
++  on_overlay = _is_on_leading_overlay (self, CLAPPER_GTK_VIDEO_ACTION_TOGGLE_PLAY);
++  self->x = old_x;
++  self->y = old_y;
++
++  if (on_overlay || self->mt_block)
++    gtk_gesture_set_state (GTK_GESTURE (drag), GTK_EVENT_SEQUENCE_DENIED);
++}
++
++static void
++swipe_update_cb (GtkGestureDrag *drag, gdouble off_x, gdouble off_y, ClapperGtkVideo *self)
++{
++  GtkSettings *settings;
++  gint threshold = 8;
++
++  if (self->panning) {
++    ClapperGtkZoomBin *bin = _zoom_bin (self);
++    _zoom_bin_set_view (bin, bin->zoom, self->pan_drag_x + off_x, self->pan_drag_y + off_y);
++    return;
++  }
++
++  if (self->swiping)
++    return;
++
++  if (self->mt_block) {
++    gtk_gesture_set_state (GTK_GESTURE (drag), GTK_EVENT_SEQUENCE_DENIED);
++    return;
++  }
++
++  settings = gtk_widget_get_settings (GTK_WIDGET (self));
++  g_object_get (settings, "gtk-dnd-drag-threshold", &threshold, NULL);
++
++  /* When zoomed in, one finger drag moves the picture around */
++  if (_zoom_bin (self)->zoom > 1.0
++      && (ABS (off_x) > threshold || ABS (off_y) > threshold)) {
++    self->panning = TRUE;
++    self->pending_toggle_play = FALSE;
++    gtk_gesture_set_state (GTK_GESTURE (drag), GTK_EVENT_SEQUENCE_CLAIMED);
++    return;
++  }
++
++  /* Decide at the same threshold the window drag uses, so we win
++   * horizontal drags and leave vertical ones to window moving */
++  if (ABS (off_x) > threshold || ABS (off_y) > threshold) {
++    if (ABS (off_x) > 1.5 * ABS (off_y)) {
++      GST_LOG_OBJECT (self, "Swipe started");
++      self->swiping = TRUE;
++      self->pending_toggle_play = FALSE;
++      gtk_gesture_set_state (GTK_GESTURE (drag), GTK_EVENT_SEQUENCE_CLAIMED);
++    } else {
++      gtk_gesture_set_state (GTK_GESTURE (drag), GTK_EVENT_SEQUENCE_DENIED);
++    }
++  }
++}
++
++static void
++swipe_end_cb (GtkGestureDrag *drag, gdouble off_x, gdouble off_y, ClapperGtkVideo *self)
++{
++  gdouble min_dist;
++
++  if (self->panning) {
++    self->panning = FALSE;
++    self->touching = FALSE;
++    if (self->revealed)
++      _reset_fade_timeout (self);
++    return;
++  }
++
++  if (!self->swiping)
++    return;
++
++  self->swiping = FALSE;
++  self->touching = FALSE;
++
++  min_dist = MAX (SWIPE_MIN_DISTANCE,
++      gtk_widget_get_width (GTK_WIDGET (self)) * SWIPE_MIN_FRACTION);
++
++  if (!self->mt_block && ABS (off_x) >= min_dist && ABS (off_x) > 1.5 * ABS (off_y)) {
++    gboolean forward = (off_x < 0); // finger moved left -> next
++
++    forward ^= (gtk_widget_get_default_direction () == GTK_TEXT_DIR_RTL);
++    _switch_item (self, forward);
++  }
++
++  if (self->revealed)
++    _reset_fade_timeout (self);
++}
++
++static void
++swipe_cancel_cb (GtkGesture *gesture, GdkEventSequence *sequence, ClapperGtkVideo *self)
++{
++  self->swiping = FALSE;
++  self->panning = FALSE;
++}
++
++/* LOCAL: pinch to zoom, zooming around the fingers and following them */
++static void
++zoom_begin_cb (GtkGesture *gesture, GdkEventSequence *sequence, ClapperGtkVideo *self)
++{
++  ClapperGtkZoomBin *bin = _zoom_bin (self);
++
++  self->zooming = FALSE;
++  self->zoom_start = bin->zoom;
++  self->pan_start_x = bin->pan_x;
++  self->pan_start_y = bin->pan_y;
++
++  if (!gtk_gesture_get_bounding_box_center (gesture, &self->zoom_center_x, &self->zoom_center_y)) {
++    self->zoom_center_x = gtk_widget_get_width (GTK_WIDGET (self)) / 2.;
++    self->zoom_center_y = gtk_widget_get_height (GTK_WIDGET (self)) / 2.;
++  }
++}
++
++static void
++zoom_scale_changed_cb (GtkGestureZoom *gesture, gdouble scale, ClapperGtkVideo *self)
++{
++  ClapperGtkZoomBin *bin = _zoom_bin (self);
++  gdouble cx, cy, w, h, z, px, py;
++
++  if (!gtk_gesture_get_bounding_box_center (GTK_GESTURE (gesture), &cx, &cy))
++    return;
++
++  /* Ignore tiny jitter (e.g. two finger taps) until it is clearly a pinch */
++  if (!self->zooming) {
++    if (ABS (scale - 1.0) < 0.04
++        && ABS (cx - self->zoom_center_x) < 12 && ABS (cy - self->zoom_center_y) < 12)
++      return;
++
++    GST_LOG_OBJECT (self, "Pinch zoom started");
++    self->zooming = TRUE;
++    self->pending_toggle_play = FALSE;
++    gtk_gesture_set_state (GTK_GESTURE (gesture), GTK_EVENT_SEQUENCE_CLAIMED);
++  }
++
++  w = gtk_widget_get_width (self->zoom_bin);
++  h = gtk_widget_get_height (self->zoom_bin);
++  z = CLAMP (self->zoom_start * scale, 1.0, ZOOM_MAX);
++
++  /* Content point that was under the fingers at start (relative to center)... */
++  px = (self->zoom_center_x - w / 2. - self->pan_start_x) / self->zoom_start;
++  py = (self->zoom_center_y - h / 2. - self->pan_start_y) / self->zoom_start;
++
++  /* ...stays under the fingers now */
++  _zoom_bin_set_view (bin, z, cx - w / 2. - px * z, cy - h / 2. - py * z);
++}
++
++static void
++zoom_end_cb (GtkGesture *gesture, GdkEventSequence *sequence, ClapperGtkVideo *self)
++{
++  ClapperGtkZoomBin *bin = _zoom_bin (self);
++
++  if (self->zooming && bin->zoom < ZOOM_SNAP)
++    _zoom_bin_set_view (bin, 1.0, 0, 0);
++
++  self->zooming = FALSE;
++}
++
++/* LOCAL: two finger tap tracking (double two finger tap on the
++ * left half = previous item, right half = next item) */
++static gint
++_mt_find_seq (ClapperGtkVideo *self, GdkEventSequence *seq)
++{
++  guint i;
++
++  for (i = 0; i < self->mt_seen && i < 2; ++i) {
++    if (self->mt_seq[i] == seq)
++      return i;
++  }
++  return -1;
++}
++
++static gboolean
++_mt_widget_x (ClapperGtkVideo *self, gdouble sx, gdouble sy, gdouble *wx)
++{
++  GtkNative *native = gtk_widget_get_native (GTK_WIDGET (self));
++  graphene_point_t in, out;
++  gdouble nx = 0, ny = 0;
++
++  if (!native)
++    return FALSE;
++
++  gtk_native_get_surface_transform (native, &nx, &ny);
++  graphene_point_init (&in, sx - nx, sy - ny);
++
++  if (!gtk_widget_compute_point (GTK_WIDGET (native), GTK_WIDGET (self), &in, &out))
++    return FALSE;
++
++  *wx = out.x;
++  return TRUE;
++}
++
++static gboolean
++multi_touch_event_cb (GtkEventControllerLegacy *legacy, GdkEvent *event, ClapperGtkVideo *self)
++{
++  GdkEventType type = gdk_event_get_event_type (event);
++  GdkEventSequence *seq;
++  gint64 now;
++  gdouble x = 0, y = 0;
++  gint idx;
++
++  if (type != GDK_TOUCH_BEGIN && type != GDK_TOUCH_UPDATE
++      && type != GDK_TOUCH_END && type != GDK_TOUCH_CANCEL)
++    return FALSE;
++
++  seq = gdk_event_get_event_sequence (event);
++  gdk_event_get_position (event, &x, &y);
++  now = g_get_monotonic_time ();
++
++  switch (type) {
++    case GDK_TOUCH_BEGIN:
++      if (self->mt_active == 0) {
++        self->hold_ended = FALSE;
++        self->mt_valid = TRUE;
++        self->mt_block = FALSE;
++        self->mt_seen = 0;
++        self->mt_start_time = now;
++      }
++      self->mt_active++;
++
++      if (self->mt_seen < 2) {
++        self->mt_seq[self->mt_seen] = seq;
++        self->mt_x0[self->mt_seen] = x;
++        self->mt_y0[self->mt_seen] = y;
++        self->mt_seen++;
++      } else {
++        self->mt_valid = FALSE; // three or more fingers
++      }
++
++      if (self->mt_active >= 2) {
++        if (now - self->mt_start_time > MT_MAX_START_SPREAD)
++          self->mt_valid = FALSE;
++
++        /* From now on single finger handlers must stay quiet */
++        if (!self->mt_block) {
++          GST_LOG_OBJECT (self, "Multi touch started");
++          if (_stop_hold_seek (self))
++            self->hold_ended = TRUE;
++          self->mt_block = TRUE;
++          self->pending_toggle_play = FALSE;
++          gtk_event_controller_reset (GTK_EVENT_CONTROLLER (self->swipe_gesture));
++        }
++      }
++      break;
++    case GDK_TOUCH_UPDATE:
++      if ((idx = _mt_find_seq (self, seq)) >= 0
++          && (ABS (x - self->mt_x0[idx]) > MT_MAX_MOVE || ABS (y - self->mt_y0[idx]) > MT_MAX_MOVE)) {
++        self->mt_valid = FALSE;
++        /* Finger slid away, cancel pending hold */
++        if (!self->hold_seeking)
++          g_clear_handle_id (&self->hold_timeout, g_source_remove);
++      }
++      break;
++    case GDK_TOUCH_CANCEL:
++      self->mt_valid = FALSE;
++      G_GNUC_FALLTHROUGH;
++    case GDK_TOUCH_END:
++      /* Lifting the finger ends hold seeking (or a pending hold) */
++      if (_stop_hold_seek (self))
++        self->hold_ended = TRUE;
++
++      if (self->mt_active > 0)
++        self->mt_active--;
++
++      if (self->mt_active > 0 || self->mt_seen != 2)
++        break;
++
++      /* All fingers lifted after a two finger touch */
++      if (self->mt_valid && now - self->mt_start_time <= MT_MAX_TAP_DURATION) {
++        gdouble x0 = 0, x1 = 0;
++        gint side;
++
++        if (!_mt_widget_x (self, self->mt_x0[0], self->mt_y0[0], &x0)
++            || !_mt_widget_x (self, self->mt_x0[1], self->mt_y0[1], &x1))
++          break;
++
++        side = ((x0 + x1) / 2. < gtk_widget_get_width (GTK_WIDGET (self)) / 2.) ? -1 : 1;
++        if (gtk_widget_get_default_direction () == GTK_TEXT_DIR_RTL)
++          side = -side;
++
++        if (self->mt_last_tap_time > 0
++            && now - self->mt_last_tap_time <= MT_MAX_DOUBLE_GAP
++            && side == self->mt_last_side) {
++          self->mt_last_tap_time = 0;
++          _switch_item (self, side > 0);
++        } else {
++          self->mt_last_tap_time = now;
++          self->mt_last_side = side;
++        }
++      } else {
++        self->mt_last_tap_time = 0;
++      }
++
++      /* Do not let these taps count towards single finger double taps */
++      gtk_event_controller_reset (GTK_EVENT_CONTROLLER (self->click_gesture));
++      break;
++    default:
++      break;
++  }
++
++  return FALSE;
++}
++
+ static void
+ touch_pressed_cb (GtkGestureClick *click, gint n_press,
+     gdouble x, gdouble y, ClapperGtkVideo *self)
+@@ -840,7 +1464,7 @@ _video_sink_changed_cb (ClapperPlayer *player,
+     widget = g_object_ref_sink (clapper_gtk_video_placeholder_new ());
+   }
+ 
+-  gtk_overlay_set_child (GTK_OVERLAY (self->overlay), widget);
++  _zoom_bin_set_child (CLAPPER_GTK_ZOOM_BIN (self->zoom_bin), widget);
+   g_object_unref (widget);
+ 
+   GST_DEBUG_OBJECT (self, "Set new video widget");
+@@ -892,6 +1516,9 @@ _queue_current_item_changed_cb (ClapperQueue *queue,
+ {
+   clapper_gtk_status_clear (CLAPPER_GTK_STATUS_CAST (self->status));
+   self->showing_status = FALSE;
++
++  /* LOCAL: new item starts unzoomed */
++  _zoom_bin_set_view (CLAPPER_GTK_ZOOM_BIN (self->zoom_bin), 1.0, 0, 0);
+ }
+ 
+ static void
+@@ -1175,6 +1802,9 @@ clapper_gtk_video_init (ClapperGtkVideo *self)
+   gtk_widget_set_overflow (self->overlay, GTK_OVERFLOW_HIDDEN);
+   gtk_widget_set_parent (self->overlay, GTK_WIDGET (self));
+ 
++  self->zoom_bin = g_object_new (CLAPPER_GTK_TYPE_ZOOM_BIN, NULL);
++  gtk_overlay_set_child (GTK_OVERLAY (self->overlay), self->zoom_bin);
++
+   self->overlays = g_ptr_array_new ();
+   self->fading_overlays = g_ptr_array_new ();
+ 
+@@ -1188,6 +1818,30 @@ clapper_gtk_video_init (ClapperGtkVideo *self)
+   gtk_widget_init_template (GTK_WIDGET (self));
+ 
+   gtk_gesture_group (self->touch_gesture, self->click_gesture);
++
++  /* LOCAL: swipe and two finger gestures */
++  self->swipe_gesture = gtk_gesture_drag_new ();
++  gtk_gesture_single_set_touch_only (GTK_GESTURE_SINGLE (self->swipe_gesture), TRUE);
++  g_signal_connect (self->swipe_gesture, "drag-begin", G_CALLBACK (swipe_begin_cb), self);
++  g_signal_connect (self->swipe_gesture, "drag-update", G_CALLBACK (swipe_update_cb), self);
++  g_signal_connect (self->swipe_gesture, "drag-end", G_CALLBACK (swipe_end_cb), self);
++  g_signal_connect (self->swipe_gesture, "cancel", G_CALLBACK (swipe_cancel_cb), self);
++  gtk_widget_add_controller (GTK_WIDGET (self), GTK_EVENT_CONTROLLER (self->swipe_gesture));
++
++  self->zoom_gesture = gtk_gesture_zoom_new ();
++  g_signal_connect (self->zoom_gesture, "begin", G_CALLBACK (zoom_begin_cb), self);
++  g_signal_connect (self->zoom_gesture, "scale-changed", G_CALLBACK (zoom_scale_changed_cb), self);
++  g_signal_connect (self->zoom_gesture, "end", G_CALLBACK (zoom_end_cb), self);
++  g_signal_connect (self->zoom_gesture, "cancel", G_CALLBACK (zoom_end_cb), self);
++  gtk_widget_add_controller (GTK_WIDGET (self), GTK_EVENT_CONTROLLER (self->zoom_gesture));
++
++  {
++    GtkEventController *legacy = gtk_event_controller_legacy_new ();
++
++    gtk_event_controller_set_propagation_phase (legacy, GTK_PHASE_CAPTURE);
++    g_signal_connect (legacy, "event", G_CALLBACK (multi_touch_event_cb), self);
++    gtk_widget_add_controller (GTK_WIDGET (self), legacy);
++  }
+ }
+ 
+ static void
+@@ -1251,6 +1905,8 @@ clapper_gtk_video_dispose (GObject *object)
+   }
+ 
+   g_clear_handle_id (&self->fade_timeout, g_source_remove);
++  g_clear_handle_id (&self->seek_mode_timeout, g_source_remove);
++  g_clear_handle_id (&self->hold_timeout, g_source_remove);
+ 
+   player = clapper_gtk_av_get_player (CLAPPER_GTK_AV_CAST (self));
+ 
+diff --git a/src/lib/clapper/clapper-queue.c b/src/lib/clapper/clapper-queue.c
+index 3d79461c..1d0c9cf6 100644
+--- a/src/lib/clapper/clapper-queue.c
++++ b/src/lib/clapper/clapper-queue.c
+@@ -59,8 +59,14 @@ struct _ClapperQueue
+   /* Avoid scenario when "gapless" prop is changed
+    * between "about-to-finish" and "EOS" */
+   gboolean handled_gapless;
++
++  /* LOCAL: items played before in shuffle mode (refs),
++   * so "previous" goes back to what was actually played */
++  GPtrArray *shuffle_history;
+ };
+ 
++#define SHUFFLE_HISTORY_MAX 500
++
+ enum
+ {
+   PROP_0,
+@@ -318,9 +324,17 @@ _get_next_item_unlocked (ClapperQueue *self, ClapperQueueProgressionMode mode)
+             g_rand_int_range (rand, 0, g_list_length (unused)));
+         g_list_free (unused);
+       } else {
++        guint index = 0;
++
+         _reset_shuffle_unlocked (self);
+-        next_item = g_ptr_array_index (self->items,
+-            g_rand_int_range (rand, 0, self->items->len));
++
++        /* LOCAL: avoid replaying the same item right away */
++        if (self->items->len > 1) {
++          index = g_rand_int_range (rand, 0, self->items->len - 1);
++          if (index >= self->current_index)
++            index++;
++        }
++        next_item = g_ptr_array_index (self->items, index);
+       }
+ 
+       g_rand_free (rand);
+@@ -337,6 +351,18 @@ _get_next_item_unlocked (ClapperQueue *self, ClapperQueueProgressionMode mode)
+   return next_item;
+ }
+ 
++static void
++_shuffle_history_push_unlocked (ClapperQueue *self)
++{
++  if (!self->current_item)
++    return;
++
++  if (self->shuffle_history->len >= SHUFFLE_HISTORY_MAX)
++    g_ptr_array_remove_index (self->shuffle_history, 0);
++
++  g_ptr_array_add (self->shuffle_history, gst_object_ref (self->current_item));
++}
++
+ static void
+ _take_item_unlocked (ClapperQueue *self, ClapperMediaItem *item, gint index)
+ {
+@@ -445,6 +471,9 @@ clapper_queue_handle_about_to_finish (ClapperQueue *self, ClapperPlayer *player)
+ 
+   CLAPPER_QUEUE_REC_LOCK (self);
+   next_item = _get_next_item_unlocked (self, progression_mode);
++  if (next_item && next_item != self->current_item
++      && progression_mode == CLAPPER_QUEUE_PROGRESSION_SHUFFLE)
++    _shuffle_history_push_unlocked (self);
+   CLAPPER_QUEUE_REC_UNLOCK (self);
+ 
+   if (next_item) {
+@@ -477,10 +506,13 @@ clapper_queue_handle_eos (ClapperQueue *self, ClapperPlayer *player)
+ 
+   CLAPPER_QUEUE_REC_LOCK (self);
+   if ((next_item = _get_next_item_unlocked (self, progression_mode))) {
+-    if (next_item == self->current_item)
++    if (next_item == self->current_item) {
+       clapper_player_seek (player, 0);
+-    else
++    } else {
++      if (progression_mode == CLAPPER_QUEUE_PROGRESSION_SHUFFLE)
++        _shuffle_history_push_unlocked (self);
+       clapper_queue_select_item (self, next_item);
++    }
+ 
+     handled_eos = TRUE;
+     gst_object_unref (next_item);
+@@ -657,6 +689,65 @@ clapper_queue_reposition_item (ClapperQueue *self, ClapperMediaItem *item, gint
+   CLAPPER_QUEUE_REC_UNLOCK (self);
+ }
+ 
++/*
++ * LOCAL: clapper_queue_reorder_items:
++ * @queue: a #ClapperQueue
++ * @new_order: (element-type ClapperMediaItem): all queue items in the wanted order
++ *
++ * Reorders whole queue at once with a single model update
++ * (repositioning items one by one is O(n^2) for list views).
++ * Current item stays selected and playing.
++ *
++ * Returns: %TRUE if reordered, %FALSE if @new_order does not
++ *   contain exactly the items of the queue.
++ */
++gboolean
++clapper_queue_reorder_items (ClapperQueue *self, GPtrArray *new_order)
++{
++  GHashTable *set;
++  gboolean valid = TRUE;
++  guint i, n_items;
++
++  g_return_val_if_fail (CLAPPER_IS_QUEUE (self), FALSE);
++  g_return_val_if_fail (new_order != NULL, FALSE);
++
++  CLAPPER_QUEUE_REC_LOCK (self);
++
++  n_items = self->items->len;
++
++  if (new_order->len != n_items) {
++    CLAPPER_QUEUE_REC_UNLOCK (self);
++    return FALSE;
++  }
++
++  set = g_hash_table_new (NULL, NULL);
++  for (i = 0; i < n_items; ++i)
++    g_hash_table_add (set, g_ptr_array_index (self->items, i));
++  for (i = 0; i < n_items && valid; ++i)
++    valid = g_hash_table_remove (set, g_ptr_array_index (new_order, i));
++  g_hash_table_unref (set);
++
++  if (valid && n_items > 1) {
++    guint before = self->current_index;
++
++    /* Same set of pointers, so ownership stays as is */
++    for (i = 0; i < n_items; ++i)
++      self->items->pdata[i] = g_ptr_array_index (new_order, i);
++
++    if (self->current_item)
++      g_ptr_array_find (self->items, self->current_item, &self->current_index);
++
++    g_list_model_items_changed (G_LIST_MODEL (self), 0, n_items, n_items);
++
++    if (self->current_index != before)
++      _announce_current_index_change (self);
++  }
++
++  CLAPPER_QUEUE_REC_UNLOCK (self);
++
++  return valid;
++}
++
+ /**
+  * clapper_queue_remove_item:
+  * @queue: a #ClapperQueue
+@@ -767,6 +858,8 @@ clapper_queue_clear (ClapperQueue *self)
+     _announce_model_update (self, 0, n_items, 0, NULL);
+   }
+ 
++  g_ptr_array_set_size (self->shuffle_history, 0);
++
+   CLAPPER_QUEUE_REC_UNLOCK (self);
+ }
+ 
+@@ -838,21 +931,39 @@ clapper_queue_select_index (ClapperQueue *self, guint index)
+  *
+  * Selects next #ClapperMediaItem from @queue for playback.
+  *
+- * Note that this will try to select next item in the order
+- * of the queue, regardless of [enum@Clapper.QueueProgressionMode] set.
++ * LOCAL: in shuffle mode this picks a random not yet played item
++ * (same as when an item finishes), otherwise next in queue order.
+  *
+  * Returns: %TRUE if there was another media item in queue, %FALSE otherwise.
+  */
+ gboolean
+ clapper_queue_select_next_item (ClapperQueue *self)
+ {
++  ClapperQueueProgressionMode mode;
+   gboolean success = FALSE;
+ 
+   g_return_val_if_fail (CLAPPER_IS_QUEUE (self), FALSE);
+ 
++  GST_OBJECT_LOCK (self);
++  mode = self->progression_mode;
++  GST_OBJECT_UNLOCK (self);
++
+   CLAPPER_QUEUE_REC_LOCK (self);
+ 
+-  if (self->current_index != CLAPPER_QUEUE_INVALID_POSITION
++  if (mode == CLAPPER_QUEUE_PROGRESSION_SHUFFLE
++      && self->current_index != CLAPPER_QUEUE_INVALID_POSITION
++      && self->items->len > 1) {
++    ClapperMediaItem *next_item = _get_next_item_unlocked (self, mode);
++
++    if (next_item) {
++      if (next_item != self->current_item) {
++        GST_DEBUG_OBJECT (self, "Selecting next shuffled queue item");
++        _shuffle_history_push_unlocked (self);
++        success = clapper_queue_select_item (self, next_item);
++      }
++      gst_object_unref (next_item);
++    }
++  } else if (self->current_index != CLAPPER_QUEUE_INVALID_POSITION
+       && self->current_index < self->items->len - 1) {
+     GST_DEBUG_OBJECT (self, "Selecting next queue item");
+     success = clapper_queue_select_index (self, self->current_index + 1);
+@@ -869,21 +980,39 @@ clapper_queue_select_next_item (ClapperQueue *self)
+  *
+  * Selects previous #ClapperMediaItem from @queue for playback.
+  *
+- * Note that this will try to select previous item in the order
+- * of the queue, regardless of [enum@Clapper.QueueProgressionMode] set.
++ * LOCAL: in shuffle mode this goes back to the previously played
++ * item, otherwise previous in queue order.
+  *
+  * Returns: %TRUE if there was previous media item in queue, %FALSE otherwise.
+  */
+ gboolean
+ clapper_queue_select_previous_item (ClapperQueue *self)
+ {
++  ClapperQueueProgressionMode mode;
+   gboolean success = FALSE;
+ 
+   g_return_val_if_fail (CLAPPER_IS_QUEUE (self), FALSE);
+ 
++  GST_OBJECT_LOCK (self);
++  mode = self->progression_mode;
++  GST_OBJECT_UNLOCK (self);
++
+   CLAPPER_QUEUE_REC_LOCK (self);
+ 
+-  if (self->current_index != CLAPPER_QUEUE_INVALID_POSITION
++  if (mode == CLAPPER_QUEUE_PROGRESSION_SHUFFLE) {
++    while (!success && self->shuffle_history->len > 0) {
++      ClapperMediaItem *item = g_ptr_array_steal_index (self->shuffle_history,
++          self->shuffle_history->len - 1);
++
++      if (item != self->current_item && g_ptr_array_find (self->items, item, NULL)) {
++        GST_DEBUG_OBJECT (self, "Selecting previously shuffled queue item");
++        success = clapper_queue_select_item (self, item);
++      }
++      gst_object_unref (item);
++    }
++  }
++
++  if (!success && self->current_index != CLAPPER_QUEUE_INVALID_POSITION
+       && self->current_index > 0) {
+     GST_DEBUG_OBJECT (self, "Selecting previous queue item");
+     success = clapper_queue_select_index (self, self->current_index - 1);
+@@ -1071,6 +1200,7 @@ clapper_queue_set_progression_mode (ClapperQueue *self, ClapperQueueProgressionM
+       CLAPPER_QUEUE_REC_LOCK (self);
+ 
+       _reset_shuffle_unlocked (self);
++      g_ptr_array_set_size (self->shuffle_history, 0);
+       if (self->current_item)
+         clapper_media_item_set_used (self->current_item, TRUE);
+ 
+@@ -1243,6 +1373,7 @@ clapper_queue_init (ClapperQueue *self)
+   g_rec_mutex_init (&self->rec_lock);
+ 
+   self->items = g_ptr_array_new_with_free_func ((GDestroyNotify) _item_remove_func);
++  self->shuffle_history = g_ptr_array_new_with_free_func ((GDestroyNotify) gst_object_unref);
+ 
+   self->current_index = CLAPPER_QUEUE_INVALID_POSITION;
+   self->progression_mode = DEFAULT_PROGRESSION_MODE;
+@@ -1260,6 +1391,7 @@ clapper_queue_finalize (GObject *object)
+   g_rec_mutex_clear (&self->rec_lock);
+ 
+   gst_clear_object (&self->current_item);
++  g_ptr_array_unref (self->shuffle_history);
+   g_ptr_array_unref (self->items);
+ 
+   G_OBJECT_CLASS (parent_class)->finalize (object);
+diff --git a/src/lib/clapper/clapper-queue.h b/src/lib/clapper/clapper-queue.h
+index 75258799..16420dfa 100644
+--- a/src/lib/clapper/clapper-queue.h
++++ b/src/lib/clapper/clapper-queue.h
+@@ -57,6 +57,10 @@ void clapper_queue_insert_item_after (ClapperQueue *queue, ClapperMediaItem *ite
+ CLAPPER_API
+ void clapper_queue_reposition_item (ClapperQueue *queue, ClapperMediaItem *item, gint index);
+ 
++/* LOCAL */
++CLAPPER_API
++gboolean clapper_queue_reorder_items (ClapperQueue *queue, GPtrArray *new_order);
++
+ CLAPPER_API
+ void clapper_queue_remove_item (ClapperQueue *queue, ClapperMediaItem *item);
+ 
+diff --git a/src/lib/clapper/features/mpris/clapper-mpris.c b/src/lib/clapper/features/mpris/clapper-mpris.c
+index 1e0016cd..744a2973 100644
+--- a/src/lib/clapper/features/mpris/clapper-mpris.c
++++ b/src/lib/clapper/features/mpris/clapper-mpris.c
+@@ -86,6 +86,7 @@ struct _ClapperMpris
+ 
+   ClapperQueueProgressionMode default_mode;
+   ClapperQueueProgressionMode non_shuffle_mode;
++  gboolean shuffle_on; // LOCAL
+ 
+   gchar *own_name;
+   gchar *identity;
+@@ -481,6 +482,10 @@ clapper_mpris_refresh_can_go_next_previous (ClapperMpris *self)
+     if (_mpris_find_track_by_item (self, self->current_track->item, &index)) {
+       can_previous = (index > 0);
+       can_next = (index < self->tracks->len - 1);
++
++      /* LOCAL: shuffle can always skip */
++      if (self->shuffle_on && self->tracks->len > 1)
++        can_previous = can_next = TRUE;
+     }
+   }
+ 
+@@ -700,6 +705,9 @@ clapper_mpris_queue_progression_changed (ClapperFeature *feature, ClapperQueuePr
+ 
+   clapper_mpris_media_player2_player_set_loop_status (self->player_skeleton, loop_status);
+   clapper_mpris_media_player2_player_set_shuffle (self->player_skeleton, shuffle);
++
++  self->shuffle_on = shuffle;
++  clapper_mpris_refresh_can_go_next_previous (self);
+ }
+ 
+ static gboolean

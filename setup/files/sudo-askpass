@@ -1,0 +1,4 @@
+#!/bin/bash
+# Password prompt for `sudo -A` (used by Claude Code). Shows the command being run.
+CMD=$(ps -o args= -p "$PPID" 2>/dev/null | sed 's/^sudo -A //')
+exec zenity --password --title="sudo: ${CMD:0:120}" 2>/dev/null

@@ -13,6 +13,11 @@ caused them and how I fixed or worked around each one. Everything uses the **sto
 <p align="center"><img src="images/refind-menu-mockup.png" width="600" alt="rEFInd boot menu (mock-up)"><br>
 <sub>rEFInd boot menu with a dark theme that matches the firmware splash (mock-up). <a href="issues/refind-dual-boot.md">Details</a></sub></p>
 
+## New Surface? Start here
+**[SETUP.md](SETUP.md)** takes a stock Fedora 45 install to this whole setup with one script
+(`bash setup/setup.sh`): hardware fixes, rEFInd dual boot, extensions, look, settings and apps.
+The pages below explain the why behind each piece.
+
 ## Index
 
 Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
@@ -46,6 +51,8 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 
 ## Fix files
 ```
+setup/                                      stock Fedora -> this setup: setup.sh + steps/, settings, Clapper patch,
+                                            rEFInd dark-theme generator, theme restore-to-stock (see SETUP.md)
 fixes/
 ├── hid-bpf/                                Type Cover touchpad HID-BPF fix (dead touchpad/Caps Lock, 10 s suspend) + install.sh
 ├── hid-multitouch/                         DKMS hid-multitouch with the same fix before first probe (keys dead after attach)
@@ -58,7 +65,7 @@ fixes/
 ├── waydroid/                               Android 17 install.sh, SELinux binder module, tune-android.sh
 ├── brightness/                             Smooth Brightness extension + install.sh
 ├── refind/                                 dark theme.conf, install/backup/restore scripts
-└── onscreen-touchpad/                      helper patch, uinput udev rule
+└── onscreen-touchpad/                      GNOME 51 port + helper patch, uinput udev rule
 ```
 Read the matching write-up before installing anything. All of these were tested on this one machine only.
 

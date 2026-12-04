@@ -1,0 +1,21 @@
+#!/bin/bash
+# Queue every audio/video file in the given folders (recursively) in Clapper.
+# Usage: clapper-folder [--enqueue] DIR|FILE...
+args=()
+[ "$1" = "--enqueue" ] && { args+=(--enqueue); shift; }
+[ $# -eq 0 ] && set -- .
+files=()
+for p in "$@"; do
+  if [ -d "$p" ]; then
+    while IFS= read -r -d '' f; do files+=("$f"); done < <(
+      find -L "$p" -type f -iregex '.*\.\(mkv\|mp4\|m4v\|webm\|avi\|mov\|wmv\|flv\|mpg\|mpeg\|ts\|m2ts\|3gp\|ogv\|mp3\|flac\|ogg\|oga\|opus\|m4a\|aac\|wav\|wma\|ape\|alac\)' \
+        -not -path '*/.*' -print0 | sort -zV)
+  elif [ -f "$p" ]; then files+=("$p"); fi
+done
+if [ ${#files[@]} -eq 0 ]; then
+  command -v notify-send >/dev/null && notify-send "Clapper" "No media files found"
+  echo "No media files found" >&2; exit 1
+fi
+# --file-forwarding hands the files to the sandbox through the document portal,
+# so folders outside ~/Videos work without extra Flatpak permissions.
+exec flatpak run --file-forwarding com.github.rafostar.Clapper "${args[@]}" @@ "${files[@]}" @@

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Nautilus script: queue selected folders (recursively) / files in Clapper
+mapfile -t sel < <(printf '%s' "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | sed '/^$/d')
+[ ${#sel[@]} -eq 0 ] && sel=(".")
+exec "$HOME/.local/bin/clapper-folder" "${sel[@]}"

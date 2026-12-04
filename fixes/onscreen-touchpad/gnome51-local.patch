@@ -1,0 +1,76 @@
+diff -ruN a/extension.js b/extension.js
+--- a/extension.js
++++ b/extension.js
+@@ -254,7 +254,7 @@
+         // delivered by the compositor and re-arms the grab. While grabbed the
+         // compositor sees no touch, so these handlers simply never fire.
+         this._panel = new St.BoxLayout({
+-            vertical: true,
++            orientation: Clutter.Orientation.VERTICAL,
+             reactive: true,
+             style: 'background-color: rgba(30,30,30,0.97); border: 1px solid #666; border-radius: 8px;',
+         });
+@@ -487,6 +487,12 @@
+     togglePanel() {
+         this._panelVisible = !this._panelVisible;
+         this._panel.visible = this._panelVisible;
++        if (this._indicator) {
++            if (this._panelVisible)
++                this._indicator.add_style_class_name('onscreen-touchpad-btn-active');
++            else
++                this._indicator.remove_style_class_name('onscreen-touchpad-btn-active');
++        }
+         if (!this._panelVisible && this._scrollMode)
+             this._setScrollMode(false);    // reset scroll switch on hide
+         // Showing the pad arms it; hiding releases (which also resets the left
+diff -ruN a/helper/onscreen-touchpad-helper b/helper/onscreen-touchpad-helper
+--- a/helper/onscreen-touchpad-helper
++++ b/helper/onscreen-touchpad-helper
+@@ -89,7 +89,7 @@
+ 
+ 
+ def find_touchscreen():
+-    """First evdev node advertising ABS_MT_POSITION_X (a multitouch screen)."""
++    """First direct-touch evdev node advertising ABS_MT_POSITION_X."""
+     for path in sorted(glob.glob('/dev/input/event*')):
+         try:
+             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+@@ -99,7 +99,12 @@
+             buf = bytearray(8)                        # ABS_MAX(63)+1 bits
+             fcntl.ioctl(fd, EVIOCGBIT(EV_ABS, len(buf)), buf)
+             if buf[ABS_MT_POSITION_X // 8] & (1 << (ABS_MT_POSITION_X % 8)):
+-                return path
++                # Local patch: skip touchpads (e.g. Surface Type Cover) — only
++                # accept direct-touch devices (INPUT_PROP_DIRECT, bit 1).
++                props = bytearray(4)
++                fcntl.ioctl(fd, _IOC(2, 'E', 0x09, len(props)), props)   # EVIOCGPROP
++                if props[0] & 0x02:
++                    return path
+         except OSError:
+             pass
+         finally:
+diff -ruN a/metadata.json b/metadata.json
+--- a/metadata.json
++++ b/metadata.json
+@@ -2,7 +2,7 @@
+     "uuid": "onscreen-touchpad@aharbani.github.io",
+     "name": "On-Screen Touchpad",
+     "description": "An on-screen touchpad with left/right mouse buttons for touchscreen devices — e.g. driving Wine apps that need a real mouse. Runs as GNOME Shell chrome (always on top, like the on-screen keyboard) and injects genuine pointer input through a small uinput helper, so the cursor stays visible and clicks/drags land like a physical mouse. Toggle it from the top-bar icon.",
+-    "shell-version": ["50"],
++    "shell-version": ["50", "51"],
+     "settings-schema": "org.gnome.shell.extensions.onscreen-touchpad",
+     "version": 1
+ }
+diff -ruN a/stylesheet.css b/stylesheet.css
+--- a/stylesheet.css
++++ b/stylesheet.css
+@@ -0,0 +1,9 @@
++/* Top panel button active state — matches apropos-osk */
++.panel-button.onscreen-touchpad-btn-active {
++    background-color: rgba(255, 255, 255, 0.22);
++    box-shadow: inset 0 -2px 0 0 #0078d4;
++}
++
++.panel-button.onscreen-touchpad-btn-active StIcon {
++    color: #60cdff;
++}

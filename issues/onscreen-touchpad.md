@@ -16,6 +16,13 @@ touchpad on the touchscreen. Upstream (at the time) supported shell 50 only.
    patch -p1 < /path/to/surface-go3-fedora/fixes/onscreen-touchpad/helper-touchscreen-only.patch
    ```
 
+4. Top-bar button shows when the pad is open (`onscreen-touchpad-btn-active` style in a new
+   `stylesheet.css`), like Tabula OSK's button.
+
+All four in one patch against upstream commit `77064dd`:
+[`gnome51-local.patch`](../fixes/onscreen-touchpad/gnome51-local.patch) (`patch -d extension -p1 < …`
+in a clone, then run its `install.sh`). The `extensions` step of [SETUP.md](../SETUP.md) does exactly that.
+
 ## Permissions (from its install.sh)
 The helper needs `/dev/uinput` without root:
 [`10-uinput.rules`](../fixes/onscreen-touchpad/10-uinput.rules) → `/etc/udev/rules.d/`,
