@@ -48,6 +48,8 @@ with the firmware logo at exactly the firmware's position:
   `banner_scale fillscreen`.
 - OS icons sit on 540×540 transparent canvases with the glyph near the bottom. rEFInd always
   vertically centres the icon row, so this places the glyphs just below the logo. Icons are inverted to white.
+- Upstream has no `func_hidden` icon (the *hidden tags* tool), so rEFInd showed its stock orange
+  recycle icon in the tool row. The generator draws one in the same style (ring + crossed-out eye).
 - **Gotcha:** `hideui banner` (in `theme.conf` *or* `refind.conf`) silently drops the background
   and gives the default grey. Remove `banner` from `hideui` (see [`fix-banner.sh`](../fixes/refind/fix-banner.sh)).
 
