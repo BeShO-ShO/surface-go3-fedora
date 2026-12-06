@@ -1,6 +1,6 @@
 #!/bin/bash
 # System base: updates, RPM Fusion + full codecs + Intel VA-API, Chrome, Tailscale, tools the other
-# steps need, zram/journal/services, hostname, RTC in UTC.
+# steps need, zram/journal/services, hostname, RTC in UTC, GRUB timeout 1 s.
 set -euo pipefail
 source "$(dirname "$0")/../lib.sh"
 
@@ -55,3 +55,7 @@ SUDO hostnamectl set-hostname "$(answer hostname)"
 
 say "Hardware clock in UTC (Windows side: run fixes/windows-clock/clock-utc.reg there)"
 SUDO timedatectl set-local-rtc 0
+
+say "GRUB menu: 1 s (rEFInd already picks the OS; Fedora's auto-hide is undone when Windows is found)"
+SUDO sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=1/' /etc/default/grub
+SUDO grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null
