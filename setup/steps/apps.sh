@@ -16,6 +16,8 @@ SUDO flatpak install -y --noninteractive flathub \
 
 say "Clapper 0.10.0 with local patches (builds on top of the Flathub app; a few minutes)"
 dnf_install flatpak-builder
+# --user build needs Flathub as a user remote too (system.sh only adds the system one)
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 B="${XDG_CACHE_HOME:-$HOME/.cache}/sgo3-setup/clapper"
 mkdir -p "$B"
 ( cd "$SETUP_DIR/clapper" &&
