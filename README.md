@@ -6,7 +6,7 @@ caused them and how I fixed or worked around each one. Everything uses the **sto
 
 | | |
 |---|---|
-| Device | Surface Go 3 (Pentium Gold 6500Y, 8 GB, 1920×1280 touchscreen, Type Cover `045e:09b5`) |
+| Device | Surface Go 3 (Pentium Gold 6500Y or Core i3-10100Y, 8 GB, 1920×1280 touchscreen, Type Cover `045e:09b5`) |
 | OS | Fedora 45 Workstation, GNOME 51 (Wayland), kernel 7.3 |
 | Boot | rEFInd 0.14.2 → shim (Secure Boot) → GRUB / Windows Boot Manager |
 
@@ -25,6 +25,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 ### Hardware & power
 | Issue | Status |
 |---|---|
+| [CPU stalls at 400 MHz on battery (firmware power limits 15/24 W)](issues/cpu-throttle-battery.md) | ✅ power cap 7/12 W |
 | [Type Cover touchpad stalls suspend 10 s (`usbhid suspend error -5`)](issues/typecover-sleep-eio.md) | ✅ HID-BPF fix |
 | [Type Cover touchpad / Caps Lock light dead after boot / login, keys dead after attach](issues/typecover-dead-after-boot.md) | ✅ HID-BPF fix / 🧪 patched hid-multitouch (DKMS) |
 | [USB-C won't charge when plugged in after booting on battery (`ucsi_acpi PPM init failed`)](issues/charging-hotplug.md) | ⚠️ magnetic charger, or shut down + power on |

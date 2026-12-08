@@ -33,7 +33,7 @@ password, then runs on its own. If the update installs a new kernel it stops and
 |---|---|
 | `system` | Updates; RPM Fusion, full ffmpeg/GStreamer codecs, Intel `intel-media-driver`; Chrome; Tailscale; Tweaks, Typing Booster, fonts; Flathub; zram zstd, journal 200 MB, `NetworkManager-wait-online` + `ModemManager` off; hostname; clock in UTC; GRUB menu 1 s; Showtime removed (Clapper instead) |
 | `refind` | rEFInd through shim with a local signing key (MOK), [`.sbat` fix](issues/refind-dual-boot.md), dark theme generated from this unit's firmware logo, **boots the last-used OS** (Windows the first time), 5 s, touch on |
-| `hardware` | Type Cover [HID-BPF fix](issues/typecover-sleep-eio.md) + [patched hid-multitouch](issues/typecover-dead-after-boot.md), [volume rocker repeat](issues/volume-rocker-hold.md) (both DKMS, signed with the rEFInd key), [rotation after resume](issues/auto-rotate.md) |
+| `hardware` | Type Cover [HID-BPF fix](issues/typecover-sleep-eio.md) + [patched hid-multitouch](issues/typecover-dead-after-boot.md), [volume rocker repeat](issues/volume-rocker-hold.md) (both DKMS, signed with the rEFInd key), [rotation after resume](issues/auto-rotate.md), [CPU power cap 7/12 W](issues/cpu-throttle-battery.md) |
 | `extensions` | Dash to Dock, TouchUp, [Tabula OSK](https://github.com/BeShO-ShO/tabula-osk), [On-Screen Touchpad](issues/onscreen-touchpad.md), [Smooth Brightness](issues/auto-brightness-pumping.md), System Monitor, User Themes, with this repo's patches |
 | `theme` | Colloid-Light (apps, libadwaita, top bar; GNOME-style window buttons), Papirus-Light icons, Phinger cursor |
 | `settings` | Extension settings, dock favourites, wallpaper, key repeat 300/60 ms, battery %, Alt+Tab windows, list view in Files, Tabula font + layout, scale 125 %, Firefox AV1 off |
@@ -74,6 +74,7 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 | HID-BPF fix | `bash fixes/hid-bpf/uninstall.sh` |
 | rEFInd `.sbat` fix | `sudo sh fixes/refind/undo-sbatfix.sh` |
 | An extension | `gnome-extensions uninstall <uuid>` |
+| CPU power cap | `sudo systemctl disable --now surface-powercap.service && sudo rm /etc/systemd/system/surface-powercap.service`, reboot |
 
 ## Kept up to date how
 - **Kernel updates**: DKMS rebuilds both drivers automatically. After a *major* kernel version

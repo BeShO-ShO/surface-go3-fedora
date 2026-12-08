@@ -3,6 +3,7 @@
 #   - Type Cover touchpad: HID-BPF fix + patched hid-multitouch (DKMS)  issues/typecover-*.md
 #   - volume rocker repeats when held: patched intel-hid (DKMS)         issues/volume-rocker-hold.md
 #   - auto-rotate keeps working after suspend                           issues/auto-rotate.md
+#   - CPU power cap 7/12 W, no 400 MHz stalls on battery                 issues/cpu-throttle-battery.md
 # DKMS modules are signed with the rEFInd key (refind step) so they load with Secure Boot on.
 set -euo pipefail
 source "$(dirname "$0")/../lib.sh"
@@ -36,5 +37,10 @@ say "Auto-rotate after resume: restart iio-sensor-proxy"
 SUDO install -m 0644 "$FIXES/rotate/iio-sensor-proxy-resume.service" /etc/systemd/system/
 SUDO systemctl daemon-reload
 SUDO systemctl enable iio-sensor-proxy-resume.service
+
+say "CPU power cap: PL1 7 W / PL2 12 W (no PROCHOT stalls on battery)"
+SUDO install -m 0644 "$FIXES/power-cap/surface-powercap.service" /etc/systemd/system/
+SUDO systemctl daemon-reload
+SUDO systemctl enable --now surface-powercap.service
 
 info "The drivers load after the next reboot (and after the MOK is enrolled)."
