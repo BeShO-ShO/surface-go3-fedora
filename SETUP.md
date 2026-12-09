@@ -31,7 +31,7 @@ password, then runs on its own. If the update installs a new kernel it stops and
 
 | Step | What it does |
 |---|---|
-| `system` | Updates; RPM Fusion, full ffmpeg/GStreamer codecs, Intel `intel-media-driver`; Chrome; Tailscale; Tweaks, Typing Booster, fonts; Flathub; zram zstd, journal 200 MB, `NetworkManager-wait-online` + `ModemManager` off; hostname; clock in UTC; GRUB menu 1 s; Showtime removed (Clapper instead) |
+| `system` | Updates; RPM Fusion, full ffmpeg/GStreamer codecs, Intel `intel-media-driver`; Chrome; Tailscale; Tweaks, Typing Booster, fonts; Flathub; zram zstd, journal 200 MB, one-word LAN names resolved via the router DNS (NAS in Files › Network), `NetworkManager-wait-online` + `ModemManager` off; hostname; clock in UTC; GRUB menu 1 s; Showtime removed (Clapper instead) |
 | `refind` | rEFInd through shim with a local signing key (MOK), [`.sbat` fix](issues/refind-dual-boot.md), dark theme generated from this unit's firmware logo, **boots the last-used OS** (Windows the first time), 5 s, touch on, [patched](issues/refind-dual-boot.md) so the OS that will boot is marked right away |
 | `hardware` | Type Cover [HID-BPF fix](issues/typecover-sleep-eio.md) + [patched hid-multitouch](issues/typecover-dead-after-boot.md), [volume rocker repeat](issues/volume-rocker-hold.md) (both DKMS, signed with the rEFInd key), [rotation after resume](issues/auto-rotate.md), [battery-aware CPU power cap](issues/cpu-throttle-battery.md) (for the i3-10100Y; harmless on the 6500Y) |
 | `extensions` | Dash to Dock, TouchUp, [Tabula OSK](https://github.com/BeShO-ShO/tabula-osk), [On-Screen Touchpad](issues/onscreen-touchpad.md), [Smooth Brightness](issues/auto-brightness-pumping.md), System Monitor, User Themes, with this repo's patches |
@@ -80,6 +80,7 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 | An extension | `gnome-extensions uninstall <uuid>` |
 | CPU power cap | see *Undo* in [issues/cpu-throttle-battery.md](issues/cpu-throttle-battery.md), reboot |
 | GNOME Software login delay | `rm -r ~/.config/systemd/user/gnome-software.service.d && systemctl --user daemon-reload` |
+| One-word LAN names via router DNS | `sudo rm /etc/systemd/resolved.conf.d/single-label.conf && sudo systemctl restart systemd-resolved` |
 | IBus emoji preload off | `gsettings set org.freedesktop.ibus.panel.emoji load-emoji-at-startup true` |
 
 ## Kept up to date how

@@ -13,7 +13,7 @@ source "$(dirname "$0")/lib.sh"
 
 STEPS=(system refind hardware extensions theme settings apps camera waydroid)
 declare -A DESC=(
-  [system]="updates, RPM Fusion + codecs, Chrome, Tailscale, zram/journal/services, hostname, UTC clock"
+  [system]="updates, RPM Fusion + codecs, Chrome, Tailscale, zram/journal/LAN names/services, hostname, UTC clock"
   [refind]="rEFInd boot menu (dark theme, last-booted OS marked from the start), Secure Boot signing key"
   [hardware]="Type Cover HID-BPF + hid-multitouch, volume rocker, rotation after resume, battery-aware CPU power cap"
   [extensions]="Dash to Dock, TouchUp, Tabula OSK, On-Screen Touchpad, Smooth Brightness, System Monitor, User Themes"

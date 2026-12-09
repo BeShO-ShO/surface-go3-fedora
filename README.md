@@ -47,6 +47,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 |---|---|
 | [On-Screen Touchpad extension: GNOME 51 port + grabbed the Type Cover touchpad](issues/onscreen-touchpad.md) | ✅ patch |
 | [On-screen keyboard (Tabula OSK), dock + TouchUp gestures, power tweaks](issues/desktop-tweaks.md) | ✅ patch |
+| [NAS missing from Files › Network (`wsdd: could not fetch metadata … Name or service not known`)](issues/desktop-tweaks.md#nas-in-network) | ✅ resolved setting |
 | [Slow login on battery (17–19 s): CPU stalls, IBus emoji preload, GNOME Software refresh](issues/desktop-tweaks.md#login-speed) | ✅ ~11 s |
 | [Chrome loses profile sign-in (oo7 secret service)](issues/chrome-signin-keyring.md) | ✅ autologin off |
 | [Look: Colloid-Light theme, Papirus-Light icons, Phinger cursor (no macOS/Windows imitation)](issues/desktop-tweaks.md#look) | ✅ restore-to-stock script |

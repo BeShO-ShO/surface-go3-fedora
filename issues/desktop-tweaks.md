@@ -110,6 +110,26 @@ Extensions cost only ~0.5–1 s of the login (measured with `disable-user-extens
 - Disabled `NetworkManager-wait-online` (~6 s of boot, nothing here needs it) and `ModemManager` (no modem).
 - Journal capped with `SystemMaxUse=200M` in `/etc/systemd/journald.conf.d/`.
 
+<a id="nas-in-network"></a>
+## NAS missing from Files › Network
+The Synology NAS showed up on a Windows PC but not in Files › Network here. Sometimes it did show, then it went missing again.
+The user journal repeated `gvfsd … wsdd WARNING: could not fetch metadata from: http://BeShO-NASa:5357/…
+<urlopen error [Errno -2] Name or service not known>`. WS-Discovery did find the NAS, but the NAS
+announces itself by its one-word name, and Fedora couldn't turn that name into an address.
+
+- The network was fine: ping and SMB (445) worked, and the router DNS knows the name
+  (`dig BeShO-NASa @<router>` → the NAS IP).
+- **Root cause:** `systemd-resolved` never sends a one-word name (no dot) to unicast DNS
+  (`ResolveUnicastSingleLabel=no` is the default). It tries only LLMNR, which the NAS doesn't answer. The router hands out
+  no search domain, so nothing adds one. `resolvectl query -p dns BeShO-NASa` →
+  *No appropriate name servers or networks for name found*. Windows does send these names to DNS.
+- Bonjour/mDNS doesn't help here: the NAS answered no `.local` queries, and the Fedora Workstation firewall zone
+  doesn't allow `mdns` anyway.
+- **Fix:** [`single-label.conf`](../setup/files/etc/resolved-single-label.conf) in `/etc/systemd/resolved.conf.d/`
+  with `ResolveUnicastSingleLabel=yes`, then `systemctl restart systemd-resolved`. Files already running
+  keeps the failed lookup: `kill $(pgrep -x gvfsd-network)` (or log out and in) and the NAS appears as `smb://BeShO-NASa/`.
+- Not used: an `/etc/hosts` line or a bookmark. They work around the lookup instead of fixing it, and break if the NAS IP changes.
+
 ## Look
 - **Theme:** [Colloid](https://github.com/vinceliuice/Colloid-gtk-theme) Light, installed per user with
   `install.sh -l --tweaks normal`: `-l` also styles libadwaita (GTK 4) apps through `~/.config/gtk-4.0`
