@@ -3,7 +3,8 @@
 #   - Type Cover touchpad: HID-BPF fix + patched hid-multitouch (DKMS)  issues/typecover-*.md
 #   - volume rocker repeats when held: patched intel-hid (DKMS)         issues/volume-rocker-hold.md
 #   - auto-rotate keeps working after suspend                           issues/auto-rotate.md
-#   - CPU power cap 7/12 W, no 400 MHz stalls on battery                 issues/cpu-throttle-battery.md
+#   - CPU power cap 7/12 W, no 400 MHz stalls on battery (i3-10100Y;    issues/cpu-throttle-battery.md
+#     not needed on the 6500Y, harmless there)
 # DKMS modules are signed with the rEFInd key (refind step) so they load with Secure Boot on.
 set -euo pipefail
 source "$(dirname "$0")/../lib.sh"

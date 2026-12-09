@@ -25,7 +25,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 ### Hardware & power
 | Issue | Status |
 |---|---|
-| [CPU stalls at 400 MHz on battery (firmware power limits 15/24 W)](issues/cpu-throttle-battery.md) | ✅ power cap 7/12 W |
+| [CPU stalls at 400 MHz on battery (firmware power limits 15/24 W), i3-10100Y only](issues/cpu-throttle-battery.md) | ✅ power cap 7/12 W (6500Y: not needed) |
 | [Type Cover touchpad stalls suspend 10 s (`usbhid suspend error -5`)](issues/typecover-sleep-eio.md) | ✅ HID-BPF fix |
 | [Type Cover touchpad / Caps Lock light dead after boot / login, keys dead after attach](issues/typecover-dead-after-boot.md) | ✅ HID-BPF fix / 🧪 patched hid-multitouch (DKMS) |
 | [USB-C won't charge when plugged in after booting on battery (`ucsi_acpi PPM init failed`)](issues/charging-hotplug.md) | ⚠️ magnetic charger, or shut down + power on |

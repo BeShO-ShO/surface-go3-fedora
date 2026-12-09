@@ -1,6 +1,10 @@
 # CPU stalls at 400 MHz on battery (firmware power limits too high)
 
-**Status:** ✅ Fixed (power cap 7 W / 12 W)
+**Status:** ✅ Fixed (power cap 7 W / 12 W) · **Core i3-10100Y units only**
+
+> This fix is for the **Core i3-10100Y** Surface Go 3. The **Pentium Gold 6500Y** unit never had
+> the problem and didn't need it. The setup installs the cap on both; on a 6500Y it most likely makes
+> no difference, because that chip doesn't draw enough power to reach the limits.
 
 ## Symptom
 A second Surface Go 3 (**Core i3-10100Y**) with exactly the same setup as the first unit (Pentium
@@ -48,7 +52,8 @@ turning BD PROCHOT off is not an option, and it would only hide the battery's pr
 cat /sys/class/powercap/intel-rapl:0/constraint_{0,1}_power_limit_uw   # 7000000 12000000
 ```
 
-On a unit whose firmware already sets lower limits (like the 6500Y one), the cap is harmless.
+The 6500Y unit didn't need this: it never stalled on battery. The cap stays harmless there, since a
+6500Y doesn't draw enough power to reach 7 W / 12 W in normal use.
 
 **Undo:** `sudo systemctl disable --now surface-powercap.service && sudo rm /etc/systemd/system/surface-powercap.service`, then reboot.
 
