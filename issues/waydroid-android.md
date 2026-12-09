@@ -2,7 +2,7 @@
 
 **Status:** ✅ Works with SELinux enforcing. Touch, audio, network and Play all work; the camera doesn't (not pursued).
 Upstream last checked 2026-12-10: 20261017 is still the newest image (no newer OTA channel), Waydroid is still 1.6.3, and #52/#60 are still open, so nothing here changed.
-⚠️ Window size isn't updated after rotation ([upstream #60](https://github.com/WayDroid-ATV/waydroid-builds/issues/60)), workaround below.
+⚠️ Window size isn't updated after rotation (dock stays up in portrait, right third see-through in landscape) ([upstream #60](https://github.com/WayDroid-ATV/waydroid-builds/issues/60)), workaround below.
 
 I moved Waydroid from the official Android 13 image (LineageOS 20 GApps) to the community
 [WayDroid-ATV](https://github.com/WayDroid-ATV/waydroid-builds) tablet build **20261017: LineageOS 24.0,
@@ -114,6 +114,11 @@ Waydroid told GNOME at window creation is never updated: the hwcomposer only re-
 offered size (a workaround for Lomiri). Reported as
 [WayDroid-ATV/waydroid-builds#60](https://github.com/WayDroid-ATV/waydroid-builds/issues/60). No property works
 around it (`persist.waydroid.width/height` pin a fixed size and break rotation).
+
+**The other direction** (started in portrait, rotated to landscape) shows the same bug more visibly: Android draws
+the full 1536-wide landscape screen, but GNOME still treats the window as 1024 wide. The right third of Android
+(from x = 1024 logical, 1280 physical px) is drawn **see-through**, with the window behind showing through it, because
+GNOME only treats the old geometry as the window's opaque part.
 
 **Workaround:** after rotating, long-press the Waydroid icon in the dock → **Stop Waydroid**, then tap the icon again.
 The new window gets the right size. Don't use **Quit**: it closes the window and this build never recreates it
