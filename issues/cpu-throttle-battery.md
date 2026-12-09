@@ -1,6 +1,6 @@
 # CPU stalls at 400 MHz on battery (firmware power limits too high)
 
-**Status:** ✅ Fixed (power cap 7 W, bursts 12 / 9 / 8 W by battery level) · **Core i3-10100Y units only**
+**Status:** ✅ Fixed (power cap 7 W, bursts 12 / 9 / 8 W by battery level, 2.4 GHz clock cap on battery) · **Core i3-10100Y units only**
 
 > This fix is for the **Core i3-10100Y** Surface Go 3. The **Pentium Gold 6500Y** unit never had
 > the problem and didn't need it. The setup installs the cap on both; on a 6500Y it most likely makes
@@ -62,21 +62,37 @@ sagged to 6.72 V. Logins on battery took 17–19 s instead of 9 s on the charger
 
 So the burst limit has to follow the battery level.
 
+### Bursty everyday load needs a clock cap too
+All tests above load 4 threads, where the power limit holds the clock near 2.3–2.9 GHz. Everyday use is
+different: with Chrome busy (2 threads' worth, in bursts) at 35 % battery, single cores turbo to 3.2–3.9 GHz
+and the clock still fell to 400 MHz several times a minute. The current spikes are too short for the power
+limit to catch. Per-second average clock, 20 s each, same load:
+
+| Limit | Drops to 400 MHz |
+|---|---|
+| PL2 12 W, full turbo (3.9 GHz) | 6 |
+| PL2 9 W, full turbo | 6 |
+| Max clock 2.8 GHz | 2 |
+| **Max clock 2.4 GHz** | **0** (steady 2.4 GHz) |
+
+Sustained loads ran at ~2.3 GHz on battery anyway, so the 2.4 GHz cap mostly costs short single-core
+peaks, and those ended in stalls. Plugged in, the clock is not capped.
+
 ## Fix
 [`surface-powercap`](../fixes/power-cap/surface-powercap) sets the limits from the power source and
 battery level:
 
-| | PL1 (sustained) | PL2 (bursts) |
-|---|---|---|
-| Plugged in | 7 W | 12 W |
-| Battery ≥ 30 % | 7 W | 12 W |
-| Battery 15–29 % | 7 W | 9 W |
-| Battery < 15 % | 7 W | 8 W |
+| | PL1 (sustained) | PL2 (bursts) | Max clock |
+|---|---|---|---|
+| Plugged in | 7 W | 12 W | 3.9 GHz (full) |
+| Battery ≥ 30 % | 7 W | 12 W | 2.4 GHz |
+| Battery 15–29 % | 7 W | 9 W | 2.4 GHz |
+| Battery < 15 % | 7 W | 8 W | 2.4 GHz |
 
 It runs at boot and after resume ([`surface-powercap.service`](../fixes/power-cap/surface-powercap.service)),
 every minute to follow the charge ([`surface-powercap.timer`](../fixes/power-cap/surface-powercap.timer)),
 and as soon as the charger is plugged in or unplugged ([`90-surface-powercap.rules`](../fixes/power-cap/90-surface-powercap.rules)).
-It only writes when the tier changes and logs each change (`journalctl -u surface-powercap`).
+The clock cap uses `scaling_max_freq`. It only writes when something changes and logs each change (`journalctl -u surface-powercap`).
 [`install.sh`](../fixes/power-cap/install.sh) installs it; the `hardware` setup step runs it.
 Checked at 12 %: 8 W bursts hold 2,400–2,500 MHz where 12 W sat at 400 MHz.
 

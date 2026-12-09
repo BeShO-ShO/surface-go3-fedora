@@ -44,7 +44,7 @@ SUDO install -m 0644 "$FIXES/usb-c-charging/no-ucsi.conf" /etc/modprobe.d/no-ucs
 SUDO install -m 0644 "$FIXES/usb-c-charging/dracut-no-ucsi.conf" /etc/dracut.conf.d/no-ucsi.conf
 SUDO dracut -f --regenerate-all
 
-say "CPU power cap: 7 W, bursts 12/9/8 W by battery level (no PROCHOT stalls on battery)"
+say "CPU power cap: 7 W, bursts 12/9/8 W by battery level, 2.4 GHz on battery (no PROCHOT stalls)"
 SUDO bash "$FIXES/power-cap/install.sh"
 
 info "The drivers load after the next reboot (and after the MOK is enrolled)."

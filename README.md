@@ -64,7 +64,7 @@ fixes/
 ├── volume-rocker/                          intel-hid hold-repeat patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume
 ├── usb-c-charging/                         modprobe.d file that keeps ucsi_acpi off the USB-C port (charging after boot)
-├── power-cap/                              battery-aware CPU power limits (i3-10100Y): script, service, timer, udev rule + install.sh
+├── power-cap/                              battery-aware CPU power limits + battery clock cap (i3-10100Y): script, service, timer, udev rule + install.sh
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
 ├── touchup/                                TouchUp patches (Dash to Dock v110 + rotation, Waydroid bottom edge) + apply.sh
 ├── dash-to-dock/                           Dash to Dock: dock stuck visible after rotation (upstream PR #2796) + apply.sh
@@ -84,7 +84,7 @@ sudo libinput debug-events                                 # does input reach ev
 upower -i $(upower -e | grep BAT)                          # charging state
 cat /sys/power/suspend_stats/last_hw_sleep                 # s2idle residency (µs)
 cat /sys/class/powercap/intel-rapl:0/constraint_{0,1}_power_limit_uw   # CPU power limits (µW)
-journalctl -b -u surface-powercap                          # when the power cap changed tier
+journalctl -b -u surface-powercap                          # when the power cap changed (limits, clock cap)
 sudo turbostat --quiet --show Bzy_MHz,PkgWatt,PkgTmp -i 2  # real clock, package power, temperature
 ```
 
