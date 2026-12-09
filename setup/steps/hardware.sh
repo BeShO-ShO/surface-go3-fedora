@@ -41,6 +41,8 @@ SUDO systemctl enable iio-sensor-proxy-resume.service
 
 say "USB-C charging after boot: keep ucsi_acpi off the port (it wedges the PD controller)"
 SUDO install -m 0644 "$FIXES/usb-c-charging/no-ucsi.conf" /etc/modprobe.d/no-ucsi.conf
+SUDO install -m 0644 "$FIXES/usb-c-charging/dracut-no-ucsi.conf" /etc/dracut.conf.d/no-ucsi.conf
+SUDO dracut -f --regenerate-all
 
 say "CPU power cap: 7 W, bursts 12/9/8 W by battery level (no PROCHOT stalls on battery)"
 SUDO bash "$FIXES/power-cap/install.sh"

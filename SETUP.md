@@ -78,7 +78,7 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 | rEFInd `.sbat` fix | `sudo sh fixes/refind/undo-sbatfix.sh` |
 | Patched rEFInd (boot indicator) | `sudo bash fixes/refind/install-efi.sh /usr/share/rEFInd/refind/refind_x64.efi` (stock rEFInd, `.sbat` fix kept) |
 | An extension | `gnome-extensions uninstall <uuid>` |
-| USB-C charging fix | `sudo rm /etc/modprobe.d/no-ucsi.conf`, shut down and power on |
+| USB-C charging fix | `sudo rm /etc/modprobe.d/no-ucsi.conf /etc/dracut.conf.d/no-ucsi.conf && sudo dracut -f --regenerate-all`, shut down and power on |
 | CPU power cap | see *Undo* in [issues/cpu-throttle-battery.md](issues/cpu-throttle-battery.md), reboot |
 | GNOME Software login delay | `rm -r ~/.config/systemd/user/gnome-software.service.d && systemctl --user daemon-reload` |
 | IBus emoji preload off | `gsettings set org.freedesktop.ibus.panel.emoji load-emoji-at-startup true` |

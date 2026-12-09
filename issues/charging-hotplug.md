@@ -45,11 +45,16 @@ Unloading the driver at runtime came too late. The controller is already wedged 
 it ever probes works:
 ```sh
 sudo install -m 0644 fixes/usb-c-charging/no-ucsi.conf /etc/modprobe.d/no-ucsi.conf
+sudo install -m 0644 fixes/usb-c-charging/dracut-no-ucsi.conf /etc/dracut.conf.d/no-ucsi.conf
+sudo dracut -f --regenerate-all
 # shut down (not restart), then power on
 ```
 ([`no-ucsi.conf`](../fixes/usb-c-charging/no-ucsi.conf) has `blacklist ucsi_acpi` and `install ucsi_acpi /bin/true`.)
-Something still loads the module on this machine (not tracked down), but it no longer
-binds to `USBC000:00`: no `/sys/class/typec` ports, no `PPM init failed`.
+**The initramfs matters too.** Fedora's initramfs includes `ucsi_acpi` but not files added to
+`/etc/modprobe.d` later, so on some boots it loaded and bound the driver before the root filesystem's
+blacklist applied (one `PPM init failed` boot after the first tests). [`dracut-no-ucsi.conf`](../fixes/usb-c-charging/dracut-no-ucsi.conf)
+leaves the driver out of the initramfs and copies the blacklist in. Check with
+`sudo lsinitrd | grep ucsi_acpi` (should print nothing) and `ls /sys/bus/platform/drivers/ucsi_acpi/` (no `USBC000:00`).
 
 | Boot on battery, USB-C plugged in after login | `ACAD` | Battery |
 |---|---|---|
@@ -65,7 +70,8 @@ What you lose: Linux's Type-C view of the port (`/sys/class/typec`, port role an
 runs the port, so charging, USB data and DisplayPort over USB-C are handled by the firmware. USB works over USB-C
 with the block in place.
 
-Undo: `sudo rm /etc/modprobe.d/no-ucsi.conf`, then shut down and power on.
+Undo: `sudo rm /etc/modprobe.d/no-ucsi.conf /etc/dracut.conf.d/no-ucsi.conf && sudo dracut -f --regenerate-all`,
+then shut down and power on.
 
 ## Old workarounds
 Use the magnetic Surface Connect charger, or **shut down** (not restart) and power on with the USB-C charger
