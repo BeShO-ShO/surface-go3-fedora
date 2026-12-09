@@ -28,7 +28,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 | [CPU stalls at 400 MHz on battery (firmware power limits 15/24 W), i3-10100Y only](issues/cpu-throttle-battery.md) | ✅ battery-aware power cap (6500Y: not needed) |
 | [Type Cover touchpad stalls suspend 10 s (`usbhid suspend error -5`)](issues/typecover-sleep-eio.md) | ✅ HID-BPF fix |
 | [Type Cover touchpad / Caps Lock light dead after boot / login, keys dead after attach](issues/typecover-dead-after-boot.md) | ✅ HID-BPF fix / 🧪 patched hid-multitouch (DKMS) |
-| [USB-C won't charge when plugged in after booting on battery (`ucsi_acpi PPM init failed`)](issues/charging-hotplug.md) | ⚠️ magnetic charger, or shut down + power on |
+| [USB-C won't charge when plugged in after booting on battery (`ucsi_acpi PPM init failed`)](issues/charging-hotplug.md) | ✅ block `ucsi_acpi` |
 | [Auto-brightness jumps around in dim light](issues/auto-brightness-pumping.md) | ✅ extension |
 | [Auto-rotate off with cover attached / stuck after resume](issues/auto-rotate.md) | ℹ️ / ✅ |
 | [Volume rocker doesn't repeat when held (`intel-hid`)](issues/volume-rocker-hold.md) | ✅ DKMS patch |
@@ -63,6 +63,7 @@ fixes/
 ├── superseded/                             older Type Cover workarounds (sleep hook, login/resume resets), kept for reference
 ├── volume-rocker/                          intel-hid hold-repeat patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume
+├── usb-c-charging/                         modprobe.d file that keeps ucsi_acpi off the USB-C port (charging after boot)
 ├── power-cap/                              battery-aware CPU power limits (i3-10100Y): script, service, timer, udev rule + install.sh
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
 ├── touchup/                                TouchUp patches (Dash to Dock v110 + rotation, Waydroid bottom edge) + apply.sh
