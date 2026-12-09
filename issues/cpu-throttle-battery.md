@@ -37,9 +37,14 @@ All on battery, 4 threads fully loaded, `turbostat`, power profile Performance:
 | 9 W / 14 W | ~1,450 MHz, unsteady (PROCHOT back) | 5–8 W | 53–72 °C, swinging |
 | **7 W / 12 W** | **2,890 MHz** for ~25 s, then **2,290 MHz steady** | 12 W, then 6.9 W | levels off at 65 °C |
 | 7 W / 12 W, Balanced profile | 1,900 MHz steady | 4.6 W | 54 °C |
+| 9 W / 12 W | 2,545 MHz steady after the bursts | 12 W, then 8.95 W | 77 °C, still creeping up |
+| 12 W / 12 W | 1,958 MHz average, swinging 550 ↔ 2,880 (PROCHOT) | 2–12 W | up to 84 °C |
+| 13 W / 13 W | **1,180 MHz** average, stuck at 550–950 in the second half | 2–8 W | up to 79 °C |
 
-Higher limits make it *slower* on battery. 7 W / 12 W is about 2.3× the sustained speed of the
-firmware default. The safe ceiling for bursts lies somewhere between 12 and 14 W at ~35 % charge and
+Higher limits make it *slower* on battery. 12 W works as a ~30 s burst but not sustained; the
+sustained limit has to stay at about 9 W or below. 7 W / 12 W is about 2.3× the sustained speed of
+the firmware default. 9 W / 12 W is ~11 % faster under long loads only, but runs ~10 °C warmer, so
+7 W / 12 W was kept. The safe ceiling for bursts lies somewhere between 12 and 14 W at ~35 % charge and
 drops as the battery empties.
 
 ## Fix
