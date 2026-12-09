@@ -97,7 +97,7 @@ The MOK lives in firmware NVRAM, so reinstalling Fedora normally doesn't need a 
   `sudo grub2-set-bootflag menu_show_once`, then press `e` at the GRUB menu.
 
 ## 5. No sign of which OS will boot automatically
-**Status:** 🧪 Patched rEFInd (on the i3 unit, waiting on a check at the next boot)
+**Status:** ✅ Patched rEFInd (selection shows from the start; checked on the i3 unit)
 
 With `default_selection "+,Windows"` rEFInd boots the last-used OS after 5 s, but nothing showed
 *which* one. The selection triangle and the label only appeared after a key press or a touch. That's
@@ -111,9 +111,10 @@ RPM:
   them as before)
 - manual stanzas are labelled `Boot Windows` / `Boot Fedora` (not `Boot Windows from <volume>`)
 
-The theme adds the visible part: a bigger triangle (40×17 px, the most that fits under the glyphs)
-and rEFInd's bundled Ubuntu Mono 28 font, so `Boot Fedora` and `Automatic boot in 5 seconds` are
-readable at 1920×1280.
+The theme adds the visible part: a bigger triangle (26×14 px, twice the area of the original) and
+rEFInd's bundled Liberation Mono 28 font, so `Boot Fedora` and `Automatic boot in 5 seconds` are
+readable at 1920×1280. Don't use the bundled `ubuntu-mono-28.png`: its glyphs don't line up with
+the 17 px cells rEFInd cuts the 96 characters into, so every label comes out garbled.
 
 [`build-patched.sh`](../fixes/refind/build-patched.sh) builds it, and
 [`install-efi.sh`](../fixes/refind/install-efi.sh) applies the `.sbat` fix (section 2), signs it
