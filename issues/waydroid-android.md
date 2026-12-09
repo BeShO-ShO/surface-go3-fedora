@@ -1,6 +1,7 @@
 # Waydroid: Android 17 (WayDroid-ATV) with Google Play
 
 **Status:** ✅ Works with SELinux enforcing. Touch, audio, network and Play all work; the camera doesn't (not pursued).
+Upstream last checked 2026-12-10: 20261017 is still the newest image (no newer OTA channel), Waydroid is still 1.6.3, and #52/#60 are still open, so nothing here changed.
 ⚠️ Window size isn't updated after rotation ([upstream #60](https://github.com/WayDroid-ATV/waydroid-builds/issues/60)), workaround below.
 
 I moved Waydroid from the official Android 13 image (LineageOS 20 GApps) to the community
