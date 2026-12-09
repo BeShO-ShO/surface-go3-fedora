@@ -1,17 +1,17 @@
-# Cap the CPU package power of the Surface Go 3 to what the chip and battery can sustain.
-# The firmware of some units sets PL1 15 W / PL2 24 W (the i3-10100Y is a 5-7 W part): on battery
-# the CPU then spikes to ~16 W, the battery voltage sags, the EC asserts BD PROCHOT and the clock
-# falls to 400 MHz over and over. Needed on the i3-10100Y; the Pentium 6500Y unit never had the
-# problem and the cap most likely makes no difference there. See issues/cpu-throttle-battery.md.
+# Set the CPU power limits for the Surface Go 3 (i3-10100Y) from power source and battery level.
+# Needed on the i3-10100Y; the Pentium 6500Y unit never had the problem and the cap most likely makes
+# no difference there. Run at boot, after resume, by surface-powercap.timer (every minute, follows
+# the battery level) and by 90-surface-powercap.rules (charger plugged in / unplugged).
+# See issues/cpu-throttle-battery.md.
 # SPDX-License-Identifier: MIT
 [Unit]
-Description=Cap CPU package power for Surface Go 3 (PL1 7W / PL2 12W)
+Description=Set CPU power limits for Surface Go 3 from power source and battery level
 After=systemd-modules-load.service
 After=suspend.target hibernate.target hybrid-sleep.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'modprobe intel_rapl_msr; P=/sys/class/powercap/intel-rapl:0; echo 7000000 > $P/constraint_0_power_limit_uw; echo 12000000 > $P/constraint_1_power_limit_uw'
+ExecStart=/usr/local/sbin/surface-powercap
 
 [Install]
 WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target

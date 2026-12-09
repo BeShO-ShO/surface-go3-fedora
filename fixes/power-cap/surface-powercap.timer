@@ -1,0 +1,12 @@
+# Re-check the CPU power limits every minute so they follow the battery level.
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Re-check Surface Go 3 CPU power limits every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

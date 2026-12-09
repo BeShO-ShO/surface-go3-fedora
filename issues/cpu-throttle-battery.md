@@ -1,6 +1,6 @@
 # CPU stalls at 400 MHz on battery (firmware power limits too high)
 
-**Status:** ✅ Fixed (power cap 7 W / 12 W) · **Core i3-10100Y units only**
+**Status:** ✅ Fixed (power cap 7 W, bursts 12 / 9 / 8 W by battery level) · **Core i3-10100Y units only**
 
 > This fix is for the **Core i3-10100Y** Surface Go 3. The **Pentium Gold 6500Y** unit never had
 > the problem and didn't need it. The setup installs the cap on both; on a 6500Y it most likely makes
@@ -47,20 +47,50 @@ the firmware default. 9 W / 12 W is ~11 % faster under long loads only, but runs
 7 W / 12 W was kept. The safe ceiling for bursts lies somewhere between 12 and 14 W at ~35 % charge and
 drops as the battery empties.
 
+### At low battery
+At 15 % the 12 W bursts stall too: under load the clock sat at 400 MHz most of the time and the pack
+sagged to 6.72 V. Logins on battery took 17–19 s instead of 9 s on the charger. Burst limits at
+13–15 % charge (PL1 7 W, 4 threads loaded, 2 s samples):
+
+| PL2 | Clock |
+|---|---|
+| 12 W | mostly 400 MHz |
+| 10 W | **~490 MHz for 14 s**, then 2,650 |
+| 9 W | 2,550 → 2,260 MHz, clean |
+| 8 W | 2,430 → 2,260 MHz, clean |
+| 7 W (PL1 6 W) | 2,280 → 2,100 MHz, clean |
+
+So the burst limit has to follow the battery level.
+
 ## Fix
-[`surface-powercap.service`](../fixes/power-cap/surface-powercap.service), a oneshot unit that
-writes PL1 7 W / PL2 12 W at boot and again after every resume (the `hardware` setup step installs
-it). Writing the powercap sysfs works with Secure Boot on. `wrmsr` doesn't (kernel lockdown), so
-turning BD PROCHOT off is not an option, and it would only hide the battery's protection anyway.
+[`surface-powercap`](../fixes/power-cap/surface-powercap) sets the limits from the power source and
+battery level:
+
+| | PL1 (sustained) | PL2 (bursts) |
+|---|---|---|
+| Plugged in | 7 W | 12 W |
+| Battery ≥ 30 % | 7 W | 12 W |
+| Battery 15–29 % | 7 W | 9 W |
+| Battery < 15 % | 7 W | 8 W |
+
+It runs at boot and after resume ([`surface-powercap.service`](../fixes/power-cap/surface-powercap.service)),
+every minute to follow the charge ([`surface-powercap.timer`](../fixes/power-cap/surface-powercap.timer)),
+and as soon as the charger is plugged in or unplugged ([`90-surface-powercap.rules`](../fixes/power-cap/90-surface-powercap.rules)).
+It only writes when the tier changes and logs each change (`journalctl -u surface-powercap`).
+[`install.sh`](../fixes/power-cap/install.sh) installs it; the `hardware` setup step runs it.
+Checked at 12 %: 8 W bursts hold 2,400–2,500 MHz where 12 W sat at 400 MHz.
+
+Writing the powercap sysfs works with Secure Boot on. `wrmsr` doesn't (kernel lockdown), so turning
+BD PROCHOT off is not an option, and it would only hide the battery's protection anyway.
 
 ```sh
-cat /sys/class/powercap/intel-rapl:0/constraint_{0,1}_power_limit_uw   # 7000000 12000000
+cat /sys/class/powercap/intel-rapl:0/constraint_{0,1}_power_limit_uw   # e.g. 7000000 12000000
 ```
 
 The 6500Y unit didn't need this: it never stalled on battery. The cap stays harmless there, since a
 6500Y doesn't draw enough power to reach 7 W / 12 W in normal use.
 
-**Undo:** `sudo systemctl disable --now surface-powercap.service && sudo rm /etc/systemd/system/surface-powercap.service`, then reboot.
+**Undo:** `sudo systemctl disable --now surface-powercap.timer surface-powercap.service && sudo rm /etc/systemd/system/surface-powercap.{service,timer} /etc/udev/rules.d/90-surface-powercap.rules /usr/local/sbin/surface-powercap`, then reboot.
 
 ## Windows
 Windows 11 on the same unit does **not** have the problem, even in *Best performance* mode at 25 %

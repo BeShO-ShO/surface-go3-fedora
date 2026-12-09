@@ -1,0 +1,3 @@
+# Surface Go 3: re-apply the CPU power limits as soon as the charger is plugged in or unplugged.
+# SPDX-License-Identifier: MIT
+SUBSYSTEM=="power_supply", KERNEL=="ACAD", ACTION=="change", RUN+="/usr/bin/systemctl start --no-block surface-powercap.service"

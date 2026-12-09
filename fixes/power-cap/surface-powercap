@@ -1,0 +1,26 @@
+#!/bin/sh
+# Surface Go 3 (i3-10100Y): set the CPU package power limits from the power source and battery level.
+# The firmware allows 15 W / 24 W; on battery the CPU then spikes, the pack sags, the EC asserts
+# BD PROCHOT and the clock falls to 400 MHz. How much a burst the battery can take drops with its
+# charge (measured: 12 W fine at 26-40 %, 10 W stalls at 15 %, 9 W clean at 13-15 %).
+# See issues/cpu-throttle-battery.md. Run by surface-powercap.service (boot, resume, timer, udev).
+# SPDX-License-Identifier: MIT
+PL1_W=7                              # sustained, always
+PL2_AC=12 PL2_HIGH=12 PL2_MID=9 PL2_LOW=8   # bursts: plugged in / >=30 % / 15-29 % / <15 %
+HIGH=30 LOW=15
+
+P=/sys/class/powercap/intel-rapl:0
+[ -w $P/constraint_0_power_limit_uw ] || modprobe intel_rapl_msr 2>/dev/null
+ac=$(cat /sys/class/power_supply/ACAD/online 2>/dev/null || echo 0)
+cap=$(cat /sys/class/power_supply/BAT1/capacity 2>/dev/null || echo 100)
+if [ "$ac" = 1 ];          then pl2=$PL2_AC;   why="plugged in"
+elif [ "$cap" -ge $HIGH ]; then pl2=$PL2_HIGH; why="battery $cap %"
+elif [ "$cap" -ge $LOW ];  then pl2=$PL2_MID;  why="battery $cap %"
+else                            pl2=$PL2_LOW;  why="battery $cap %"
+fi
+want1=$((PL1_W * 1000000)) want2=$((pl2 * 1000000))
+have1=$(cat $P/constraint_0_power_limit_uw) have2=$(cat $P/constraint_1_power_limit_uw)
+[ "$have1" = "$want1" ] && [ "$have2" = "$want2" ] && exit 0
+echo $want1 > $P/constraint_0_power_limit_uw
+echo $want2 > $P/constraint_1_power_limit_uw
+echo "CPU power limits ${PL1_W} W / ${pl2} W ($why)"
