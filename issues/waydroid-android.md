@@ -140,4 +140,9 @@ Store and Play Services data afterwards helps. Apps that use strict Play Integri
 apps) may still refuse on a custom build. That's expected and not fixable here.
 
 ## Not working
-- **Camera:** doesn't work in Android. Not pursued (the cameras are limited on Linux too, see [cameras](cameras.md)).
+- **Camera:** doesn't work in Android, and it's not being pursued. Android's camera service runs (`ro.hardware.camera=v4l2`,
+  the external/USB camera provider), but `dumpsys media.camera` reports `Number of camera devices: 0`. Waydroid passes
+  `/dev/video*` into the container, but on the Surface those are the raw IPU3 nodes, not UVC webcams, and Android
+  has no libcamera to drive them (see [cameras](cameras.md)). The only route would be a `v4l2loopback` device fed from
+  libcamera on the host (RPM Fusion akmod, which has to be signed for Secure Boot). That costs CPU while it runs, and the
+  image would be no better than in Snapshot, so it isn't worth it here.
