@@ -47,14 +47,17 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 ## After setup
 1. **Reboot.** With dual boot a blue **MOK Manager** screen appears once: *Enroll MOK → Continue →
    Yes*, type the password you chose, *Reboot*. Without this the Type Cover and volume-rocker
-   drivers can't load (Secure Boot).
+   drivers can't load (Secure Boot). In the rEFInd menu a triangle and "Boot Windows" / "Boot Fedora"
+   mark the OS that starts when the countdown ends (the first boot after setup defaults to Windows).
 2. **Log in.** Extensions, theme and cursor load now. Check: the dock appears with a short swipe up
    from the bottom edge, the on-screen keyboard opens on a tap into a text field, holding a
-   volume key repeats, the Type Cover touchpad works after attaching it.
+   volume key repeats, the Type Cover touchpad works after attaching it. On the i3-10100Y,
+   `journalctl -b -u surface-powercap` shows the CPU power limits it chose (e.g. `7 W / 12 W (plugged in)`).
 3. **Back up the signing key** (it lives only on this machine; keep the backup private):
    `sudo bash fixes/refind/make-backup.sh`, then copy the tarball off the device.
 4. **Windows**: boot it once and run [`fixes/windows-clock/clock-utc.reg`](fixes/windows-clock) so
-   both systems keep the clock in UTC.
+   both systems keep the clock in UTC. Windows needs no CPU power cap: it doesn't stall on battery
+   ([tested](issues/cpu-throttle-battery.md#windows)).
 5. **Sign in**: Firefox, Chrome, Brave; Plex, Emby; Tailscale through Trayscale (then keep it
    switched off except when travelling).
 6. **Waydroid** (if installed): start it once from the app grid, run
@@ -63,7 +66,7 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 7. **Camera** (if installed): long-press *Rear/Front Full-res Photo* → *Calibrate colours* while
    aiming at a plain white surface.
 8. Your choice, not scripted: power mode (Balanced uses ~4.1 W vs ~5.5–7 W on Performance) and
-   Bluetooth on/off in the quick settings.
+   Bluetooth on/off in the quick settings. The CPU power cap applies in every power mode.
 
 ## Undo
 | What | How |
@@ -73,8 +76,11 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 | A DKMS driver | the remove line at the top of `fixes/hid-multitouch/install.sh` / `fixes/volume-rocker/install.sh` |
 | HID-BPF fix | `bash fixes/hid-bpf/uninstall.sh` |
 | rEFInd `.sbat` fix | `sudo sh fixes/refind/undo-sbatfix.sh` |
+| Patched rEFInd (boot indicator) | `sudo bash fixes/refind/install-efi.sh /usr/share/rEFInd/refind/refind_x64.efi` (stock rEFInd, `.sbat` fix kept) |
 | An extension | `gnome-extensions uninstall <uuid>` |
 | CPU power cap | see *Undo* in [issues/cpu-throttle-battery.md](issues/cpu-throttle-battery.md), reboot |
+| GNOME Software login delay | `rm -r ~/.config/systemd/user/gnome-software.service.d && systemctl --user daemon-reload` |
+| IBus emoji preload off | `gsettings set org.freedesktop.ibus.panel.emoji load-emoji-at-startup true` |
 
 ## Kept up to date how
 - **Kernel updates**: DKMS rebuilds both drivers automatically. After a *major* kernel version
@@ -84,6 +90,10 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
   and `bash fixes/dash-to-dock/apply.sh`; they skip patches that are already applied or fixed
   upstream.
 - **Clapper**: when Flathub moves past 0.10.0, the patch in `setup/clapper` has to be rebased.
+- **rEFInd**: Fedora's rEFInd package updates don't touch the ESP, so the patched binary stays. After
+  a `refind-install` (or a new rEFInd version you want), rebuild and reinstall:
+  `bash fixes/refind/build-patched.sh /tmp/refind.efi && sudo bash fixes/refind/install-efi.sh /tmp/refind.efi`.
+  If `show-default.patch` no longer applies, see [issues/refind-dual-boot.md](issues/refind-dual-boot.md#5-no-sign-of-which-os-will-boot-automatically).
 
 ## Not included (on purpose)
 Superseded Type Cover workarounds (`fixes/superseded/`), the linux-surface kernel and key, tried
