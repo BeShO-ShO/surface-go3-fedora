@@ -62,8 +62,9 @@ Before, only about 1 boot in 5 was a good one, so three in a row is very unlikel
 GNOME's battery icon can take a few seconds to switch to charging after plugging in.
 
 What you lose: Linux's Type-C view of the port (`/sys/class/typec`, port role and partner info). The EC still
-runs the port, so charging, USB data and DisplayPort over USB-C are handled by the firmware. USB data with the
-block in place wasn't tested on 2026-12-09.
+runs the port, so charging, USB data and DisplayPort over USB-C are handled by the firmware. With the block in
+place a USB stick works over USB-C (tested through a USB-C to USB-A adapter, which ran at USB 2 speed, 480 Mbit/s;
+the adapter is the likely limit). 5 Gbit/s and DisplayPort with the block are not tested yet.
 
 Undo: `sudo rm /etc/modprobe.d/no-ucsi.conf`, then shut down and power on.
 
