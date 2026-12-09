@@ -8,10 +8,10 @@ caused them and how I fixed or worked around each one. Everything uses the **sto
 |---|---|
 | Device | Surface Go 3 (Pentium Gold 6500Y or Core i3-10100Y, 8 GB, 1920×1280 touchscreen, Type Cover `045e:09b5`) |
 | OS | Fedora 45 Workstation, GNOME 51 (Wayland), kernel 7.3 |
-| Boot | rEFInd 0.14.2 → shim (Secure Boot) → GRUB / Windows Boot Manager |
+| Boot | rEFInd 0.14.2 ([patched](issues/refind-dual-boot.md#5-no-sign-of-which-os-will-boot-automatically)) → shim (Secure Boot) → GRUB / Windows Boot Manager |
 
 <p align="center"><img src="images/refind-menu-mockup.png" width="600" alt="rEFInd boot menu (mock-up)"><br>
-<sub>rEFInd boot menu with a dark theme that matches the firmware splash (mock-up). <a href="issues/refind-dual-boot.md">Details</a></sub></p>
+<sub>rEFInd boot menu with a dark theme that matches the firmware splash. The triangle and label mark the OS that boots when the countdown ends (mock-up). <a href="issues/refind-dual-boot.md">Details</a></sub></p>
 
 ## New Surface? Start here
 **[SETUP.md](SETUP.md)** takes a stock Fedora 45 install to this whole setup with one script
@@ -33,12 +33,12 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 | [Auto-rotate off with cover attached / stuck after resume](issues/auto-rotate.md) | ℹ️ / ✅ |
 | [Volume rocker doesn't repeat when held (`intel-hid`)](issues/volume-rocker-hold.md) | ✅ DKMS patch |
 | [Cameras](issues/cameras.md) | ℹ️ work on stock kernel |
-| [Touchscreen misses taps on the couch](issues/touchscreen-dead-spots.md) | ℹ️ grounding |
+| [Touchscreen misses taps on the couch (since fitting a screen protector)](issues/touchscreen-dead-spots.md) | ℹ️ grounding + screen protector |
 
 ### Boot & dual boot
 | Issue | Status |
 |---|---|
-| [rEFInd dark theme, Windows black-screen handoff, shim `.sbat` warning, backup/restore](issues/refind-dual-boot.md) | ✅ |
+| [rEFInd dark theme, Windows black-screen handoff, shim `.sbat` warning, backup/restore, no sign of which OS will boot](issues/refind-dual-boot.md) | ✅ / ✅ patched rEFInd |
 | [Clock 11 h off after dual boot](issues/dual-boot-clock.md) | ✅ (+ Windows `.reg` file) |
 | [Fedora 44 → 45 upgrade notes (GNOME 51 extension API breaks)](issues/fedora45-upgrade.md) | ✅ |
 
@@ -47,6 +47,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 |---|---|
 | [On-Screen Touchpad extension: GNOME 51 port + grabbed the Type Cover touchpad](issues/onscreen-touchpad.md) | ✅ patch |
 | [On-screen keyboard (Tabula OSK), dock + TouchUp gestures, power tweaks](issues/desktop-tweaks.md) | ✅ patch |
+| [Slow login on battery (17–19 s): CPU stalls, IBus emoji preload, GNOME Software refresh](issues/desktop-tweaks.md#login-speed) | ✅ ~11 s |
 | [Chrome loses profile sign-in (oo7 secret service)](issues/chrome-signin-keyring.md) | ✅ autologin off |
 | [Look: Colloid-Light theme, Papirus-Light icons, Phinger cursor (no macOS/Windows imitation)](issues/desktop-tweaks.md#look) | ✅ restore-to-stock script |
 | [Waydroid Android 17 (WayDroid-ATV) + Play: SELinux boot loop, no sound, TouchUp swipes, dock in portrait](issues/waydroid-android.md) | ✅ SELinux module + patch / ⚠️ rotation (upstream #60) |
@@ -54,19 +55,22 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 ## Fix files
 ```
 setup/                                      stock Fedora -> this setup: setup.sh + steps/, settings, Clapper patch,
-                                            rEFInd dark-theme generator, theme restore-to-stock (see SETUP.md)
+                                            rEFInd dark-theme generator, theme restore-to-stock, GNOME Software
+                                            login delay (see SETUP.md)
 fixes/
 ├── hid-bpf/                                Type Cover touchpad HID-BPF fix (dead touchpad/Caps Lock, 10 s suspend) + install.sh
 ├── hid-multitouch/                         DKMS hid-multitouch with the same fix before first probe (keys dead after attach)
 ├── superseded/                             older Type Cover workarounds (sleep hook, login/resume resets), kept for reference
 ├── volume-rocker/                          intel-hid hold-repeat patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume
+├── power-cap/                              battery-aware CPU power limits (i3-10100Y): script, service, timer, udev rule + install.sh
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
 ├── touchup/                                TouchUp patches (Dash to Dock v110 + rotation, Waydroid bottom edge) + apply.sh
 ├── dash-to-dock/                           Dash to Dock: dock stuck visible after rotation (upstream PR #2796) + apply.sh
 ├── waydroid/                               Android 17 install.sh, SELinux binder module, tune-android.sh
 ├── brightness/                             Smooth Brightness extension + install.sh
-├── refind/                                 dark theme.conf, install/backup/restore scripts
+├── refind/                                 patched rEFInd (show-default.patch, build-patched.sh, install-efi.sh),
+│                                           dark theme.conf, install/backup/restore scripts
 └── onscreen-touchpad/                      GNOME 51 port + helper patch, uinput udev rule
 ```
 Read the matching write-up before installing anything. All of these were tested on this one machine only.
@@ -78,6 +82,9 @@ journalctl -b -1 -k                                        # previous boot
 sudo libinput debug-events                                 # does input reach evdev at all?
 upower -i $(upower -e | grep BAT)                          # charging state
 cat /sys/power/suspend_stats/last_hw_sleep                 # s2idle residency (µs)
+cat /sys/class/powercap/intel-rapl:0/constraint_{0,1}_power_limit_uw   # CPU power limits (µW)
+journalctl -b -u surface-powercap                          # when the power cap changed tier
+sudo turbostat --quiet --show Bzy_MHz,PkgWatt,PkgTmp -i 2  # real clock, package power, temperature
 ```
 
 ## License
