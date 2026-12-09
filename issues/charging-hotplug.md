@@ -1,7 +1,7 @@
 # Won't charge when the charger is plugged in after booting on battery
 
-**Status:** ✅ Fixed by keeping `ucsi_acpi` off the USB-C port ([`no-ucsi.conf`](../fixes/usb-c-charging/no-ucsi.conf)).
-Tested on 3 of 3 cold boots on battery (2026-12-09, i3-10100Y unit).
+**Status:** ⚠️ Open. **Plug in USB-C within a few minutes of powering on**, or use the magnetic Surface Connect
+charger. Blocking `ucsi_acpi` looked like a fix but isn't (see below).
 
 ## Symptom
 Boot Fedora on battery, then plug in the **USB-C** charger. Either `ACAD` shows online but the battery stays
@@ -40,42 +40,36 @@ With USB-C stuck (`ACAD` offline, `PPM init failed` on that boot):
 So the USB-C power-delivery controller comes up in a bad state on some boots and stays that way until a full
 power-off; the UCSI error is a symptom of that, not the cause. A restart doesn't power the controller down.
 
-## Fix: keep `ucsi_acpi` off the port from boot (2026-12-09)
-Unloading the driver at runtime came too late. The controller is already wedged by then. Blocking it before
-it ever probes works:
-```sh
-sudo install -m 0644 fixes/usb-c-charging/no-ucsi.conf /etc/modprobe.d/no-ucsi.conf
-sudo install -m 0644 fixes/usb-c-charging/dracut-no-ucsi.conf /etc/dracut.conf.d/no-ucsi.conf
-sudo dracut -f --regenerate-all
-# shut down (not restart), then power on
-```
-([`no-ucsi.conf`](../fixes/usb-c-charging/no-ucsi.conf) has `blacklist ucsi_acpi` and `install ucsi_acpi /bin/true`.)
-**The initramfs matters too.** Fedora's initramfs includes `ucsi_acpi` but not files added to
-`/etc/modprobe.d` later, so on some boots it loaded and bound the driver before the root filesystem's
-blacklist applied (one `PPM init failed` boot after the first tests). [`dracut-no-ucsi.conf`](../fixes/usb-c-charging/dracut-no-ucsi.conf)
-leaves the driver out of the initramfs and copies the blacklist in. Check with
-`sudo lsinitrd | grep ucsi_acpi` (should print nothing) and `ls /sys/bus/platform/drivers/ucsi_acpi/` (no `USBC000:00`).
+## It depends on how long after power-on you plug in (2026-12-09)
+Every boot tested that day, by minutes from power-on to plugging in USB-C (on battery until then):
 
-| Boot on battery, USB-C plugged in after login | `ACAD` | Battery |
+| Plugged in after | `ucsi_acpi` | Charged? |
 |---|---|---|
-| Driver attached, `PPM init failed` (12:50) | 0 | Not charging, ~0 mA |
-| Blocked, test 1 (12:54) | 1 | Charging, 3.5 A |
-| Blocked, test 2 (12:58) | 1 | Charging, 3.2 A |
-| Blocked, test 3 (13:02) | 1 | Charging, 3.0–3.4 A |
+| ~1 min | blocked | ✅ 3.5 A |
+| ~1.5 min | blocked | ✅ 3.2 A |
+| ~1.5 min | blocked | ✅ 3.0–3.4 A |
+| ~1.5 min | **not blocked** | ✅ 3.5 A |
+| ~2.5 min | blocked (also out of the initramfs) | ✅ 3.4 A |
+| ~8 min | not blocked, `PPM init failed` | ❌ ~0 mA, `ACAD` 0 |
+| **~12 min** | **blocked, not loaded at all** | ❌ ~0 mA, `ACAD` 0; replugging didn't help |
 
-Before, only about 1 boot in 5 was a good one, so three in a row is very unlikely to be luck.
-GNOME's battery icon can take a few seconds to switch to charging after plugging in.
+Within ~3 minutes it always charged; after 8 minutes it never did, **with or without the driver**. So the
+earlier fix (keeping `ucsi_acpi` off the port, kept in [`fixes/superseded/usb-c-charging`](../fixes/superseded/usb-c-charging))
+only looked like it worked because the tests plugged in right after login. The 12-minute failure happened
+with the driver fully blocked. The cut-off lies somewhere between 3 and 8 minutes, and what changes then is
+still unknown.
 
-What you lose: Linux's Type-C view of the port (`/sys/class/typec`, port role and partner info). The EC still
-runs the port, so charging, USB data and DisplayPort over USB-C are handled by the firmware. USB works over USB-C
-with the block in place.
+While stuck, the charger still **powers** the device (battery current ~0 mA, voltage steady), but the firmware
+reports no AC and doesn't charge.
 
-Undo: `sudo rm /etc/modprobe.d/no-ucsi.conf /etc/dracut.conf.d/no-ucsi.conf && sudo dracut -f --regenerate-all`,
-then shut down and power on.
+**GNOME can lag behind.** On one boot the kernel didn't send a change event when the charger was plugged in:
+`/sys/class/power_supply/BAT1` said Charging, but UPower kept `line_power online: no`. Resending the event fixes the display:
+`sudo udevadm trigger --action=change /sys/class/power_supply/ACAD`.
 
-## Old workarounds
-Use the magnetic Surface Connect charger, or **shut down** (not restart) and power on with the USB-C charger
-connected.
+## Workarounds
+- Plug in USB-C within a few minutes of powering on.
+- Use the magnetic Surface Connect charger (always works).
+- Or **shut down** (not restart) and power on with the USB-C charger connected.
 
 ## Unrelated: charging stops at 50 %
 Charging stopped at exactly 50 % on **both** Windows and Linux. This is a firmware cap

@@ -33,7 +33,7 @@ password, then runs on its own. If the update installs a new kernel it stops and
 |---|---|
 | `system` | Updates; RPM Fusion, full ffmpeg/GStreamer codecs, Intel `intel-media-driver`; Chrome; Tailscale; Tweaks, Typing Booster, fonts; Flathub; zram zstd, journal 200 MB, `NetworkManager-wait-online` + `ModemManager` off; hostname; clock in UTC; GRUB menu 1 s; Showtime removed (Clapper instead) |
 | `refind` | rEFInd through shim with a local signing key (MOK), [`.sbat` fix](issues/refind-dual-boot.md), dark theme generated from this unit's firmware logo, **boots the last-used OS** (Windows the first time), 5 s, touch on, [patched](issues/refind-dual-boot.md) so the OS that will boot is marked right away |
-| `hardware` | Type Cover [HID-BPF fix](issues/typecover-sleep-eio.md) + [patched hid-multitouch](issues/typecover-dead-after-boot.md), [volume rocker repeat](issues/volume-rocker-hold.md) (both DKMS, signed with the rEFInd key), [rotation after resume](issues/auto-rotate.md), [USB-C charging after boot](issues/charging-hotplug.md) (`ucsi_acpi` blocked), [battery-aware CPU power cap](issues/cpu-throttle-battery.md) (for the i3-10100Y; harmless on the 6500Y) |
+| `hardware` | Type Cover [HID-BPF fix](issues/typecover-sleep-eio.md) + [patched hid-multitouch](issues/typecover-dead-after-boot.md), [volume rocker repeat](issues/volume-rocker-hold.md) (both DKMS, signed with the rEFInd key), [rotation after resume](issues/auto-rotate.md), [battery-aware CPU power cap](issues/cpu-throttle-battery.md) (for the i3-10100Y; harmless on the 6500Y) |
 | `extensions` | Dash to Dock, TouchUp, [Tabula OSK](https://github.com/BeShO-ShO/tabula-osk), [On-Screen Touchpad](issues/onscreen-touchpad.md), [Smooth Brightness](issues/auto-brightness-pumping.md), System Monitor, User Themes, with this repo's patches |
 | `theme` | Colloid-Light (apps, libadwaita, top bar; GNOME-style window buttons), Papirus-Light icons, Phinger cursor |
 | `settings` | Extension settings, dock favourites, wallpaper, key repeat 300/60 ms, battery %, Alt+Tab windows, list view in Files, Tabula font + layout, scale 125 %, Firefox AV1 off, IBus emoji preload off, GNOME Software started 60 s after login |
@@ -78,7 +78,6 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 | rEFInd `.sbat` fix | `sudo sh fixes/refind/undo-sbatfix.sh` |
 | Patched rEFInd (boot indicator) | `sudo bash fixes/refind/install-efi.sh /usr/share/rEFInd/refind/refind_x64.efi` (stock rEFInd, `.sbat` fix kept) |
 | An extension | `gnome-extensions uninstall <uuid>` |
-| USB-C charging fix | `sudo rm /etc/modprobe.d/no-ucsi.conf /etc/dracut.conf.d/no-ucsi.conf && sudo dracut -f --regenerate-all`, shut down and power on |
 | CPU power cap | see *Undo* in [issues/cpu-throttle-battery.md](issues/cpu-throttle-battery.md), reboot |
 | GNOME Software login delay | `rm -r ~/.config/systemd/user/gnome-software.service.d && systemctl --user daemon-reload` |
 | IBus emoji preload off | `gsettings set org.freedesktop.ibus.panel.emoji load-emoji-at-startup true` |
