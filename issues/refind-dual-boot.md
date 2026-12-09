@@ -95,3 +95,35 @@ The MOK lives in firmware NVRAM, so reinstalling Fedora normally doesn't need a 
 - With `default_selection "Windows"`, remember to pick Fedora by hand during `dnf system-upgrade` reboots.
 - rEFInd's editor is hidden, so kernel parameters are added at GRUB (Fedora's shim → GRUB):
   `sudo grub2-set-bootflag menu_show_once`, then press `e` at the GRUB menu.
+
+## 5. No sign of which OS will boot automatically
+**Status:** 🧪 Patched rEFInd (on the i3 unit, waiting on a check at the next boot)
+
+With `default_selection "+,Windows"` rEFInd boots the last-used OS after 5 s, but nothing showed
+*which* one. The selection triangle and the label only appeared after a key press or a touch. That's
+deliberate in rEFInd: with `enable_touch`/`enable_mouse` it starts with the selection hidden
+(`menu.c`, `RunMainMenu()`: `DrawSelection = !PointerEnabled`), and the label is also hidden while
+the pointer is active. No config option changes this.
+
+Fix: [`show-default.patch`](../fixes/refind/show-default.patch) on Fedora's own rEFInd 0.14.2 source
+RPM:
+- the selection and its label show from the start (touch still works; touching empty space hides
+  them as before)
+- manual stanzas are labelled `Boot Windows` / `Boot Fedora` (not `Boot Windows from <volume>`)
+
+The theme adds the visible part: a bigger triangle (40×17 px, the most that fits under the glyphs)
+and rEFInd's bundled Ubuntu Mono 28 font, so `Boot Fedora` and `Automatic boot in 5 seconds` are
+readable at 1920×1280.
+
+[`build-patched.sh`](../fixes/refind/build-patched.sh) builds it, and
+[`install-efi.sh`](../fixes/refind/install-efi.sh) applies the `.sbat` fix (section 2), signs it
+with the MOK key and installs it as `EFI/refind/grubx64.efi`. The `refind` setup step does both.
+The previous binary is kept as `grubx64.efi.pre-sgo3patch`.
+
+- **After the first boot with the patch** the default may fall back to Windows once: rEFInd stores
+  the last boot by its label, and the label text changed.
+- **Fedora rEFInd updates** don't touch the ESP, so the patched binary stays until you reinstall.
+  After a `refind-install`, rerun the two scripts.
+- **Undo:** `sudo bash fixes/refind/install-efi.sh /usr/share/rEFInd/refind/refind_x64.efi` (stock
+  rEFInd). If rEFInd won't start at all: firmware boot menu → *Fedora* or *Windows Boot Manager*,
+  then `sudo cp /boot/efi/EFI/refind/grubx64.efi.pre-sgo3patch /boot/efi/EFI/refind/grubx64.efi`.

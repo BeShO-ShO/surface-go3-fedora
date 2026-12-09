@@ -1,0 +1,44 @@
+diff --git a/refind/config.c b/refind/config.c
+index e5e0b3a..27c4725 100644
+--- a/refind/config.c
++++ b/refind/config.c
+@@ -960,10 +960,8 @@ static LOADER_ENTRY * AddStanzaEntries(REFIT_FILE *File, REFIT_VOLUME *Volume, C
+         return NULL;
+ 
+     Entry->Title           = StrDuplicate(Title);
+-    Entry->me.Title        = AllocateZeroPool(256 * sizeof(CHAR16));
+-    Entry->me.Title        = PoolPrint(L"Boot %s from %s",
+-                                       (Title != NULL) ? Title : L"Unknown",
+-                                       CurrentVolume->VolName);
++    // sgo3: manual stanzas are labelled just "Boot <title>" (no "from <volume>")
++    Entry->me.Title        = PoolPrint(L"Boot %s", (Title != NULL) ? Title : L"Unknown");
+     Entry->me.Row          = 0;
+     Entry->me.BadgeImage   = CurrentVolume->VolBadgeImage;
+     Entry->Volume          = CurrentVolume;
+@@ -985,9 +983,7 @@ static LOADER_ENTRY * AddStanzaEntries(REFIT_FILE *File, REFIT_VOLUME *Volume, C
+             if (FindVolume(&CurrentVolume, TokenList[1])) {
+                 if ((CurrentVolume != NULL) && (CurrentVolume->IsReadable) && (CurrentVolume->RootDir)) {
+                     MyFreePool(Entry->me.Title);
+-                    Entry->me.Title        = PoolPrint(L"Boot %s from %s",
+-                                                       (Title != NULL) ? Title : L"Unknown",
+-                                                       CurrentVolume->VolName);
++                    Entry->me.Title        = PoolPrint(L"Boot %s", (Title != NULL) ? Title : L"Unknown");
+                     Entry->me.BadgeImage   = CurrentVolume->VolBadgeImage;
+                     Entry->Volume          = CurrentVolume;
+                 } else { // It won't work out; reset to previous working volume....
+diff --git a/refind/menu.c b/refind/menu.c
+index f6b455f..687eb99 100644
+--- a/refind/menu.c
++++ b/refind/menu.c
+@@ -1818,7 +1818,10 @@ UINTN RunMainMenu(REFIT_MENU_SCREEN *Screen, CHAR16** DefaultSelection, REFIT_ME
+         MainStyle = MainMenuStyle;
+         
+         PointerEnabled = PointerActive = pdAvailable();
+-        DrawSelection = !PointerEnabled;
++        // sgo3: show the selection (the OS that boots on timeout) and its label from the start,
++        // even with enable_touch/enable_mouse; touching empty space still hides it as before.
++        PointerActive = FALSE;
++        DrawSelection = TRUE;
+     }
+ 
+     // Generate this now and keep it around forever, since it's likely to be

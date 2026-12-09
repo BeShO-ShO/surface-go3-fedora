@@ -2,7 +2,8 @@
 # rEFInd through shim (Secure Boot stays on), signed with a locally generated key that is enrolled
 # as a MOK; the same key signs the DKMS drivers (hardware step). Then: .sbat alignment fix, the
 # minimal-taichi-dark theme built from this Surface's firmware logo, and a refind.conf that boots
-# the last-used OS (Windows on first boot). See issues/refind-dual-boot.md.
+# the last-used OS (Windows on first boot). rEFInd is rebuilt with show-default.patch so that OS is
+# marked (triangle + \"Boot <OS>\") without touching the screen first. See issues/refind-dual-boot.md.
 set -euo pipefail
 source "$(dirname "$0")/../lib.sh"
 
@@ -23,23 +24,15 @@ say "Installing rEFInd for shim with a local signing key"
 SUDO refind-install --shim $ESP/EFI/fedora/shimx64.efi --localkeys --nodrivers --yes
 SUDO test -f $R/grubx64.efi || die "refind-install did not create $R/grubx64.efi"
 
-say "Fixing the .sbat section alignment (shim's 'addr is not page aligned' message)"
+say "Patched rEFInd: mark the OS that boots on timeout as soon as the menu appears"
+# Stock rEFInd hides the selection and its label until the first key/touch when enable_touch is on,
+# so nothing shows which OS will auto-boot. Same Fedora source RPM + show-default.patch, then the
+# .sbat alignment fix (shim's 'addr is not page aligned') and signing with the local MOK key.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-cp /usr/share/rEFInd/refind/refind_x64.efi "$tmp/refind.efi"
-sbat=$(objdump -h "$tmp/refind.efi" | awk '$2==".sbat"{print $4}')
-if [ -n "$sbat" ] && [ $((16#$sbat % 4096)) -ne 0 ]; then
-    # first free page after the last other section
-    end=$(objdump -h "$tmp/refind.efi" | awk '$1~/^[0-9]+$/ && $2!=".sbat"{e=strtonum("0x"$4)+strtonum("0x"$3); if(e>m)m=e} END{print m}')
-    new=$(printf '0x%x' $(( (end + 4095) / 4096 * 4096 )))
-    objcopy --change-section-address .sbat=$new "$tmp/refind.efi" "$tmp/fixed.efi"
-    SUDO sbsign --key $KEYS/refind_local.key --cert $KEYS/refind_local.crt --output "$tmp/signed.efi" "$tmp/fixed.efi"
-    SUDO sbverify --cert $KEYS/refind_local.crt "$tmp/signed.efi"
-    SUDO test -f $R/grubx64.efi.pre-sbatfix || SUDO cp -p $R/grubx64.efi $R/grubx64.efi.pre-sbatfix
-    SUDO cp "$tmp/signed.efi" $R/grubx64.efi
-    info ".sbat moved from 0x$sbat to $new (undo: fixes/refind/undo-sbatfix.sh)"
-else
-    info ".sbat already page aligned, nothing to do"
-fi
+dnf_install gnu-efi-devel gcc make cpio patch
+bash "$FIXES/refind/build-patched.sh" "$tmp/refind.efi"
+SUDO bash "$FIXES/refind/install-efi.sh" "$tmp/refind.efi" pre-sgo3patch
+info "Undo: sudo bash fixes/refind/install-efi.sh /usr/share/rEFInd/refind/refind_x64.efi (stock rEFInd)"
 
 say "Building the dark theme from this Surface's firmware logo"
 git clone -q $THEME_REPO "$tmp/minimal-taichi"

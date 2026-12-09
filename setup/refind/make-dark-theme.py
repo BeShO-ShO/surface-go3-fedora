@@ -9,7 +9,9 @@
 - OS icons: colours inverted (white on black), scaled to 208 px, on a 540 px canvas near the
   bottom so the glyph sits below the firmware logo.
 - tool icons: inverted, plus a generated func_hidden: two circular arrows (upstream has none;
-  rEFInd would show its stock orange icon).  selection_big: small white triangle under the chosen icon.
+  rEFInd would show its stock orange icon).  selection_big: white triangle under the chosen icon
+  (40x17 px, the most that fits under the glyphs).  font: rEFInd's Ubuntu Mono 28 for the
+  "Boot <OS>" label and the countdown (the built-in 12 pt font is tiny at 1920x1280).
 The upstream theme has no licence file, so this repo ships only this generator.
 """
 import sys, shutil
@@ -73,9 +75,12 @@ def main(src, out, bgrt=None):
         invert(hidden_icon()).save(out / "icons" / "func_hidden.png", optimize=True)
 
     sel = Image.new("RGBA", (BIG, BIG), (0, 0, 0, 0))
-    ImageDraw.Draw(sel).polygon([(261, 534), (270, 524), (279, 534)], fill=(255, 255, 255, 220))
+    ImageDraw.Draw(sel).polygon([(250, 539), (270, 522), (290, 539)], fill=(255, 255, 255, 235))
     sel.save(out / "selection_big.png", optimize=True)
     shutil.copy(src / "selection_small.png", out / "selection_small.png")
+    font = Path("/usr/share/rEFInd/fonts/ubuntu-mono-28.png")
+    if font.exists():
+        shutil.copy(font, out / "font.png")
 
     (out / "theme.conf").write_text(
         "# minimal-taichi-dark: black background matching the firmware (BGRT) boot logo\n"
@@ -85,7 +90,8 @@ def main(src, out, bgrt=None):
         "banner_scale fillscreen\n"
         "big_icon_size 540\n"
         "selection_big   themes/minimal-taichi-dark/selection_big.png\n"
-        "selection_small themes/minimal-taichi-dark/selection_small.png\n")
+        "selection_small themes/minimal-taichi-dark/selection_small.png\n"
+        + ("font themes/minimal-taichi-dark/font.png\n" if (out / "font.png").exists() else ""))
 
 if __name__ == "__main__":
     main(*sys.argv[1:4])
