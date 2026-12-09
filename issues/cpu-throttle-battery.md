@@ -52,6 +52,34 @@ On a unit whose firmware already sets lower limits (like the 6500Y one), the cap
 
 **Undo:** `sudo systemctl disable --now surface-powercap.service && sudo rm /etc/systemd/system/surface-powercap.service`, then reboot.
 
+## Windows
+Windows 11 on the same unit does **not** have the problem, even in *Best performance* mode at 25 %
+battery, and without the Intel Dynamic Tuning (DPTF) drivers installed. Same load (4 threads,
+60 s), clock read from the `Processor Information` performance counters:
+
+| | Avg | Min | Under 800 MHz |
+|---|---|---|---|
+| Battery, 25 % | 1,625 MHz | 664 MHz | 2 of 57 samples, only in the first seconds |
+| Plugged in | 1,598 MHz | 1,281 MHz | 0 of 57 |
+
+After one short dip right at the start of the load, the clock stays steady at 1,550–1,770 MHz.
+Windows keeps the package power low enough on its own, so it never sets off the repeated PROCHOT
+stalls. It also never runs as fast as Linux with the 7 W / 12 W cap (2,290 MHz sustained). No change
+is needed on Windows.
+
+If stutter ever shows up there at very low charge, a battery-only clock cap with built-in tools
+does the job (admin PowerShell; `0` removes it):
+```powershell
+powercfg -attributes SUB_PROCESSOR 75b0ae3f-bce0-45a7-8c89-c9611c25e100 -ATTRIB_HIDE
+powercfg -setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCFREQMAX 2000
+powercfg -setactive SCHEME_CURRENT
+```
+Avoid ThrottleStop and similar tools: their kernel driver needs Memory Integrity / the vulnerable
+driver blocklist turned off.
+
+The firmware itself can't be changed (no power settings in the Surface UEFI, signed firmware) and
+rewrites 15 W / 24 W at every boot, so the Linux cap has to be applied on each start.
+
 ## Test it yourself
 ```sh
 sudo dnf install -y kernel-tools msr-tools
