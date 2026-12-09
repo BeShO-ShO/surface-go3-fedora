@@ -91,7 +91,7 @@ battery level:
 
 It runs at boot and after resume ([`surface-powercap.service`](../fixes/power-cap/surface-powercap.service)),
 every minute to follow the charge ([`surface-powercap.timer`](../fixes/power-cap/surface-powercap.timer)),
-and as soon as the charger is plugged in or unplugged ([`90-surface-powercap.rules`](../fixes/power-cap/90-surface-powercap.rules)).
+and when the charger is plugged in or unplugged ([`90-surface-powercap.rules`](../fixes/power-cap/90-surface-powercap.rules); on this unit the change sometimes only shows up at the next timer run, so allow up to a minute).
 The clock cap uses `scaling_max_freq`. It only writes when something changes and logs each change (`journalctl -u surface-powercap`).
 [`install.sh`](../fixes/power-cap/install.sh) installs it; the `hardware` setup step runs it.
 Checked at 12 %: 8 W bursts hold 2,400–2,500 MHz where 12 W sat at 400 MHz.
