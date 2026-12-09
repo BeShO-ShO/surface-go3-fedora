@@ -1,17 +1,18 @@
-# rEFInd on a Secure Boot Surface Go 3: dark theme, Windows black screen, shim warning, backup
+# rEFInd on a Secure Boot Surface Go 3: dark theme, Windows black screen, shim warning, backup, boot indicator
 
 ![rEFInd menu with the minimal-taichi-dark theme (mock-up)](../images/refind-menu-mockup.png)
-*Mock-up of the menu, rendered at the panel's 1920×1280. The real menu matches it; a real screenshot is still to come.
-The Windows logo in the middle is the firmware's BGRT logo, at the firmware's exact position.*
+*Mock-up of the menu, rendered at the panel's 1920×1280, matching photos of the real menu. The Windows logo in the
+middle is the firmware's BGRT logo, at the firmware's exact position. The triangle and "Boot Windows" mark the OS
+that starts when the countdown ends ([section 5](#5-no-sign-of-which-os-will-boot-automatically)).*
 
-Setup: rEFInd 0.14.2 chain-loaded through **shim** (Secure Boot on), signed with a locally
+Setup: rEFInd 0.14.2 ([patched](#5-no-sign-of-which-os-will-boot-automatically)) chain-loaded through **shim** (Secure Boot on), signed with a locally
 generated key enrolled as a MOK. The screen is 1920×1280. Windows was installed first, then Fedora, sharing one ESP.
 
 Active `refind.conf` (comments stripped):
 ```
 timeout 5
 use_graphics_for windows,linux
-default_selection "Windows"
+default_selection "+,Windows"
 enable_touch
 enable_mouse
 big_icon_size 540
@@ -29,6 +30,8 @@ menuentry "Fedora" {
 include themes/minimal-taichi-dark/theme.conf
 hideui singleuser,safemode,hwtest,arrows,editor,badges,hints
 ```
+`default_selection "+,Windows"` boots the last-used OS (rEFInd keeps it in the `PreviousBoot` NVRAM
+variable), and Windows when there is none yet.
 
 ## 1. Booting Windows shows a blue "rEFInd – Booting OS" bar or rEFInd's background
 **Status:** ✅ Mostly fixed (now black screen + spinner, accepted)
@@ -50,6 +53,8 @@ with the firmware logo at exactly the firmware's position:
   vertically centres the icon row, so this places the glyphs just below the logo. Icons are inverted to white.
 - Upstream has no `func_hidden` icon (the *hidden tags* tool), so rEFInd showed its stock orange
   recycle icon in the tool row. The generator draws one in the same style: two white circular arrows.
+- `selection_big` is a white triangle under the selected icon (26×14 px), and `font` is rEFInd's bundled
+  Liberation Mono 28 so the label and countdown are readable at 1920×1280 (see section 5).
 - **Gotcha:** `hideui banner` (in `theme.conf` *or* `refind.conf`) silently drops the background
   and gives the default grey. Remove `banner` from `hideui` (see [`fix-banner.sh`](../fixes/refind/fix-banner.sh)).
 
@@ -85,14 +90,17 @@ loaders exist, creates the "rEFInd Boot Manager" firmware entry (or moves it fir
 > (`make-backup.sh` now creates it with mode 600) and copy it off the device.
 
 Re-run `make-backup.sh` after changing anything on the ESP. My first backup predated the `.sbat` fix above,
-so a restore would have brought the unpatched `grubx64.efi` (and the shim warning) back.
+so a restore would have brought the unpatched `grubx64.efi` (and the shim warning) back. The same goes for
+the patched rEFInd of section 5: back up again after installing it.
 
 The MOK lives in firmware NVRAM, so reinstalling Fedora normally doesn't need a re-enroll.
 
 ## 4. Upgrades
-- The `rEFInd` RPM has no scriptlets. Package updates never touch the ESP copy, so customisations survive.
+- The `rEFInd` RPM has no scriptlets. Package updates never touch the ESP copy, so customisations (and the
+  patched binary) survive. Only a new `refind-install` replaces it; then rerun `build-patched.sh` and `install-efi.sh`.
 - The Fedora entry points at `/EFI/fedora/shimx64.efi`, which Fedora's shim updates keep current.
-- With `default_selection "Windows"`, remember to pick Fedora by hand during `dnf system-upgrade` reboots.
+- `dnf system-upgrade` reboots start from Fedora, so the last-used default picks Fedora again. If Windows
+  was booted in between, pick Fedora by hand (the triangle shows which one will start).
 - rEFInd's editor is hidden, so kernel parameters are added at GRUB (Fedora's shim → GRUB):
   `sudo grub2-set-bootflag menu_show_once`, then press `e` at the GRUB menu.
 

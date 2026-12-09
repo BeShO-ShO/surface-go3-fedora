@@ -79,6 +79,9 @@ Things learned while building it:
 
 ## Power
 - power-profiles-daemon: **Balanced** draws ~4.1 W, versus ~5.5–7 W on Performance.
+- On the i3-10100Y the CPU power limits are set by a battery-aware cap in every power mode: 7 W sustained,
+  bursts 12 / 9 / 8 W by battery level. Without it the CPU stalls at 400 MHz on battery
+  ([cpu-throttle-battery.md](cpu-throttle-battery.md)).
 - Firefox: turn off AV1 (`media.av1.enabled=false`). This iGPU has no AV1 hardware decode, while VA-API
   H.264/HEVC/VP9 works.
 - Skipped `powertop --auto-tune`: USB autosuspend makes the Type Cover flaky.
