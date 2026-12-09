@@ -36,7 +36,7 @@ password, then runs on its own. If the update installs a new kernel it stops and
 | `hardware` | Type Cover [HID-BPF fix](issues/typecover-sleep-eio.md) + [patched hid-multitouch](issues/typecover-dead-after-boot.md), [volume rocker repeat](issues/volume-rocker-hold.md) (both DKMS, signed with the rEFInd key), [rotation after resume](issues/auto-rotate.md), [battery-aware CPU power cap](issues/cpu-throttle-battery.md) (for the i3-10100Y; harmless on the 6500Y) |
 | `extensions` | Dash to Dock, TouchUp, [Tabula OSK](https://github.com/BeShO-ShO/tabula-osk), [On-Screen Touchpad](issues/onscreen-touchpad.md), [Smooth Brightness](issues/auto-brightness-pumping.md), System Monitor, User Themes, with this repo's patches |
 | `theme` | Colloid-Light (apps, libadwaita, top bar; GNOME-style window buttons), Papirus-Light icons, Phinger cursor |
-| `settings` | Extension settings, dock favourites, wallpaper, key repeat 300/60 ms, battery %, Alt+Tab windows, list view in Files, Tabula font + layout, scale 125 %, Firefox AV1 off |
+| `settings` | Extension settings, dock favourites, wallpaper, key repeat 300/60 ms, battery %, Alt+Tab windows, list view in Files, Tabula font + layout, scale 125 %, Firefox AV1 off, IBus emoji preload off, GNOME Software started 60 s after login |
 | `apps` | Brave, Rnote, Plex, Emby, Trayscale, Extension Manager (Flathub); [patched Clapper](setup/clapper); `clapper-folder`, "Play in Clapper" in Files, `sudo-askpass` |
 | `camera` | *(optional)* full-resolution photo launcher ([cameras](issues/cameras.md)) |
 | `waydroid` | *(optional)* [Android 17 + Play Store](issues/waydroid-android.md) |

@@ -1,11 +1,18 @@
 #!/bin/bash
 # GNOME + extension settings, dock favourites, wallpaper, keyboard repeat, Tabula OSK font and
-# custom layout, display scale 125 %, Firefox AV1 off. Values: setup/files/gnome/settings.ini
+# custom layout, display scale 125 %, Firefox AV1 off, GNOME Software started 60 s after login.
+# Values: setup/files/gnome/settings.ini
 set -euo pipefail
 source "$(dirname "$0")/../lib.sh"
 
 say "GNOME and extension settings"
 grep -v '^#' "$FILES/gnome/settings.ini" | dconf load /
+
+say "GNOME Software: start 60 s after login, at lower priority (its catalog refresh needs ~1 min of a core)"
+D="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/gnome-software.service.d"
+mkdir -p "$D"
+install -m 0644 "$FILES/systemd-user/gnome-software.service.d/delay.conf" "$D/delay.conf"
+systemctl --user daemon-reload 2>/dev/null || true
 
 say "Tabula OSK: Google Sans Flex font (OFL) + custom layout"
 F="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/GoogleSansFlex"

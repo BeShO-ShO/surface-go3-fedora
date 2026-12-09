@@ -85,6 +85,20 @@ Things learned while building it:
 - Only s2idle is available. Hibernate is blocked by Secure Boot lockdown, and the system has zram-only swap.
 - Battery: 28.4 Wh design, 94 % health. Linux battery life was better than a fresh Windows install's estimate.
 
+## Login speed
+On battery, login (password to desktop) took 17–19 s on the i3-10100Y unit. Most of that was the CPU
+stalling at low charge, fixed by the battery-aware power cap ([cpu-throttle-battery.md](cpu-throttle-battery.md)).
+Now ~11 s even at 11 % battery. Two things also kept the 2-core CPU busy while GNOME Shell started:
+- **IBus emoji preload:** `ibus-extension-gtk3` spent 8.8 s of CPU loading the emoji data at login.
+  `org.freedesktop.ibus.panel.emoji load-emoji-at-startup=false` (in `settings.ini`) loads it on first
+  use of the emoji picker (Super+.) instead.
+- **GNOME Software:** its catalog refresh (with `dnf5daemon` and `fwupd`) takes about a minute of a full
+  core and started 5 s into the login. A user drop-in,
+  [`delay.conf`](../setup/files/systemd-user/gnome-software.service.d/delay.conf), starts it 60 s after
+  login at `Nice=10`. Update notifications still work. Undo: `rm -r ~/.config/systemd/user/gnome-software.service.d`.
+
+Extensions cost only ~0.5–1 s of the login (measured with `disable-user-extensions`), so they stay.
+
 ## Small system tweaks
 - Set a static hostname (`hostnamectl set-hostname …`). Without one the machine took the ISP's
   reverse-DNS name, which then shows up in every journal line.
