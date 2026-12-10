@@ -1,0 +1,20 @@
+#!/bin/bash
+# Runs a Waydroid app command (e.g. "app launch <package>") and then shows the full-UI window,
+# so an Android app started from the GNOME app grid actually appears. In full-UI mode
+# `waydroid app launch` only starts the app inside Android and opens no window.
+# See issues/waydroid-android.md ("App-grid launchers open nothing").
+# SPDX-License-Identifier: MIT
+[ $# -gt 0 ] || { echo "usage: waydroid-open-app app launch <package> | app intent <action> <uri>" >&2; exit 2; }
+
+if ! waydroid status 2>/dev/null | grep -q '^Session:[[:space:]]*RUNNING'; then
+    # No session yet: show-full-ui starts one and stays running as its owner, so detach it,
+    # then wait until Android has booted before sending the app (otherwise it gets lost).
+    setsid -f waydroid show-full-ui >/dev/null 2>&1
+    for _ in $(seq 120); do
+        [ "$(waydroid prop get sys.boot_completed 2>/dev/null | tail -n1)" = 1 ] && break
+        sleep 1
+    done
+fi
+
+waydroid "$@"
+exec waydroid show-full-ui

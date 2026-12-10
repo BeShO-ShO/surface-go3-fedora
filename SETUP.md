@@ -39,7 +39,7 @@ password, then runs on its own. If the update installs a new kernel it stops and
 | `settings` | Extension settings, dock favourites, wallpaper, key repeat 300/60 ms, battery %, Alt+Tab windows, list view in Files, Tabula font + layout, scale 125 %, Firefox AV1 off, IBus emoji preload off, GNOME Software started 60 s after login |
 | `apps` | Brave, Rnote, Plex, Emby, Trayscale, Extension Manager (Flathub); [patched Clapper](setup/clapper); `clapper-folder`, "Play in Clapper" in Files, `sudo-askpass` |
 | `camera` | *(optional)* full-resolution photo launcher ([cameras](issues/cameras.md)) |
-| `waydroid` | *(optional)* [Android 17 + Play Store](issues/waydroid-android.md) |
+| `waydroid` | *(optional)* [Android 17 + Play Store](issues/waydroid-android.md), app-grid launchers that open the Waydroid window |
 
 Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh theme settings`
 (re-run single steps).
@@ -82,6 +82,7 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 | GNOME Software login delay | `rm -r ~/.config/systemd/user/gnome-software.service.d && systemctl --user daemon-reload` |
 | One-word LAN names via router DNS | `sudo rm /etc/systemd/resolved.conf.d/single-label.conf && sudo systemctl restart systemd-resolved` |
 | IBus emoji preload off | `gsettings set org.freedesktop.ibus.panel.emoji load-emoji-at-startup true` |
+| Waydroid app-grid launchers | `bash fixes/waydroid/launchers/install.sh --undo` |
 
 ## Kept up to date how
 - **Kernel updates**: DKMS rebuilds both drivers automatically. After a *major* kernel version

@@ -65,7 +65,7 @@ With it, Android 17 boots in about 27 s with SELinux **Enforcing**, with no deni
 | Media volume 15/15 | see Audio below | volume keys in Android |
 
 Kept as is: `suspend_action = freeze` in `/var/lib/waydroid/waydroid.cfg` (the whole container is frozen while no
-Waydroid window is open, so it uses no CPU), full-UI mode (not multi-window), native 1920×1240 rendering
+Waydroid window is open, so it uses no CPU), full-UI mode (multi-window doesn't work on this build, see below), native 1920×1240 rendering
 (a lower resolution blurs and the GPU isn't the bottleneck).
 
 Tried and dropped: Android's cached-app freezer (`settings put global cached_apps_freezer enabled`): Android
@@ -133,6 +133,34 @@ S=~/.local/share/gnome-shell/extensions/tabula-osk@besho-sho/schemas
 gsettings --schemadir $S set org.gnome.shell.extensions.tabula-osk auto-show-blocked-apps "['Waydroid.desktop']"
 ```
 (`install.sh` adds it if Tabula is installed.)
+
+## App-grid launchers open nothing
+**Symptom:** clicking an Android app (Gmail, Play Store…) in the GNOME app grid shows nothing. The app only
+appears after opening **Waydroid** itself, already running inside it.
+
+**Cause:** Waydroid's launchers run `waydroid app launch <package>`. In full-UI mode that starts the app inside
+Android but doesn't open the Waydroid window; only `waydroid show-full-ui` (the **Waydroid** launcher) does.
+On a cold start the app is also sent before Android has booted, so it can get lost.
+
+**Multi-window mode doesn't help on this build.** With `persist.waydroid.multi_windows true` (and a session
+restart) Android starts the app (`dumpsys activity`: resumed, visible, focused), but no window reaches GNOME:
+`waydroid.open_windows` stays 0 and `waydroid.task_streams_active` 0, while the hwcomposer composes Android 17's own
+desktop mode (`Caption of Task=…`, `VRI-Taskbar`) into one surface. Switched back to full UI
+(`waydroid prop set persist.waydroid.multi_windows false`, `waydroid session stop`).
+
+**Fix:** [`fixes/waydroid/launchers/`](../fixes/waydroid/launchers/)
+- `waydroid-open-app` runs the launcher's command, then `waydroid show-full-ui`. With no session it starts the
+  session through `show-full-ui` (detached) and waits for `sys.boot_completed` before sending the app.
+- Waydroid rewrites `~/.local/share/applications/waydroid.*.desktop` on every Android start and on every app
+  install or update (`Exec=waydroid app launch …`), so a one-off edit doesn't last. `waydroid-fix-launchers`
+  re-points `Exec=` (the app and its *App Settings* action) at the wrapper, run by a systemd user path unit
+  whenever that folder changes, and once at login.
+```sh
+bash fixes/waydroid/launchers/install.sh           # install.sh runs this too
+bash fixes/waydroid/launchers/install.sh --undo
+```
+Tested: a launcher reset to `Exec=waydroid app launch …` was fixed again within 2 s; a cold launch of Gmail from its
+launcher started the session, waited for the boot (~40 s) and opened the Waydroid window.
 
 ## Google Play certification
 Read the GSF ID with root (newer Play Services keep it in GMS's database, not GSF's):

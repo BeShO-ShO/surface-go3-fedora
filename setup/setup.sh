@@ -21,7 +21,7 @@ declare -A DESC=(
   [settings]="GNOME settings, extension settings, dock favourites, fonts, display scale, Firefox, faster login"
   [apps]="Flatpaks (Brave, Rnote, Plex, Emby, Trayscale, Extension Manager) + patched Clapper"
   [camera]="full-resolution photo launcher (optional)"
-  [waydroid]="Waydroid Android 17 with Play Store (optional, ~1.75 GB)"
+  [waydroid]="Waydroid Android 17 with Play Store, working app-grid launchers (optional, ~1.75 GB)"
 )
 
 if [ "${1:-}" = --list ]; then

@@ -40,6 +40,9 @@ if [ -d "$TS" ]; then
     esac
 fi
 
+# App-grid launchers: open the Waydroid window too (full-UI mode only starts the app inside Android)
+bash "$HERE/launchers/install.sh"
+
 echo
 echo "Done. Start Waydroid from the app grid (the container starts on demand; no service needs"
 echo "enabling). After the first boot, run: bash $HERE/tune-android.sh"

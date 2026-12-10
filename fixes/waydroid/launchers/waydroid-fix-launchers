@@ -1,0 +1,11 @@
+#!/bin/bash
+# Points Waydroid's per-app launchers (~/.local/share/applications/waydroid.*.desktop) at
+# waydroid-open-app. Waydroid rewrites these files on every Android start and app install/update,
+# so waydroid-fix-launchers.path re-runs this whenever the folder changes.
+# SPDX-License-Identifier: MIT
+dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+wrap="$HOME/.local/bin/waydroid-open-app"
+for f in "$dir"/waydroid.*.desktop; do
+    [ -f "$f" ] && grep -q '^Exec=waydroid app ' "$f" || continue
+    sed -i "s|^Exec=waydroid app |Exec=$wrap app |" "$f"
+done

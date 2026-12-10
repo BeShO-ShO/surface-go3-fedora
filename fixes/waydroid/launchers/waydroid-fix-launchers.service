@@ -1,0 +1,9 @@
+[Unit]
+Description=Point Waydroid app launchers at waydroid-open-app
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/waydroid-fix-launchers
+
+[Install]
+WantedBy=default.target

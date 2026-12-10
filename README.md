@@ -51,7 +51,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 | [Slow login on battery (17–19 s): CPU stalls, IBus emoji preload, GNOME Software refresh](issues/desktop-tweaks.md#login-speed) | ✅ ~11 s |
 | [Chrome loses profile sign-in (oo7 secret service)](issues/chrome-signin-keyring.md) | ✅ autologin off |
 | [Look: Colloid-Light theme, Papirus-Light icons, Phinger cursor (no macOS/Windows imitation)](issues/desktop-tweaks.md#look) | ✅ restore-to-stock script |
-| [Waydroid Android 17 (WayDroid-ATV) + Play: SELinux boot loop, no sound, TouchUp swipes, dock in portrait](issues/waydroid-android.md) | ✅ SELinux module + patch / ⚠️ rotation (upstream #60) |
+| [Waydroid Android 17 (WayDroid-ATV) + Play: SELinux boot loop, no sound, TouchUp swipes, dock in portrait, app-grid launchers](issues/waydroid-android.md) | ✅ SELinux module + patch / ⚠️ rotation (upstream #60) |
 
 ## Fix files
 ```
@@ -69,7 +69,7 @@ fixes/
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
 ├── touchup/                                TouchUp patches (Dash to Dock v110 + rotation, Waydroid bottom edge) + apply.sh
 ├── dash-to-dock/                           Dash to Dock: dock stuck visible after rotation (upstream PR #2796) + apply.sh
-├── waydroid/                               Android 17 install.sh, SELinux binder module, tune-android.sh
+├── waydroid/                               Android 17 install.sh, SELinux binder module, tune-android.sh, launchers/ (app grid opens the window)
 ├── brightness/                             Smooth Brightness extension + install.sh
 ├── refind/                                 patched rEFInd (show-default.patch, build-patched.sh, install-efi.sh),
 │                                           dark theme.conf, install/backup/restore scripts
