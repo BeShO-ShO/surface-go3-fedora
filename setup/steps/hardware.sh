@@ -39,7 +39,7 @@ SUDO install -m 0644 "$FIXES/rotate/iio-sensor-proxy-resume.service" /etc/system
 SUDO systemctl daemon-reload
 SUDO systemctl enable iio-sensor-proxy-resume.service
 
-say "CPU power cap: 7 W, bursts 12/9/8 W by battery level, 2.4 GHz on battery (no PROCHOT stalls)"
+say "CPU power cap: battery 7 W, bursts 12/9/8 W, 2.6/2.4 GHz; plugged in 9/12 W (no PROCHOT stalls)"
 SUDO bash "$FIXES/power-cap/install.sh"
 
 info "The drivers load after the next reboot (and after the MOK is enrolled)."

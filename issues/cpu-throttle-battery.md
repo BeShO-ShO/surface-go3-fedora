@@ -1,6 +1,6 @@
 # CPU stalls at 400 MHz on battery (firmware power limits too high)
 
-**Status:** ✅ Fixed (power cap 7 W, bursts 12 / 9 / 8 W by battery level, 2.4 GHz clock cap on battery) · **Core i3-10100Y units only**
+**Status:** ✅ Fixed (battery: 7 W, bursts 12 / 9 / 8 W by charge, 2.6 / 2.4 GHz clock cap; plugged in: 9 W / 12 W) · **Core i3-10100Y units only**
 
 > This fix is for the **Core i3-10100Y** Surface Go 3. The **Pentium Gold 6500Y** unit never had
 > the problem and didn't need it. The setup installs the cap on both; on a 6500Y it most likely makes
@@ -75,8 +75,42 @@ limit to catch. Per-second average clock, 20 s each, same load:
 | Max clock 2.8 GHz | 2 |
 | **Max clock 2.4 GHz** | **0** (steady 2.4 GHz) |
 
-Sustained loads ran at ~2.3 GHz on battery anyway, so the 2.4 GHz cap mostly costs short single-core
+Sustained loads ran at ~2.3 GHz on battery anyway, so the clock cap mostly costs short single-core
 peaks, and those ended in stalls. Plugged in, the clock is not capped.
+
+A finer sweep (2026-12-10, battery 27 → 22 %, PL2 9 W) with a repeatable bursty load (4 workers, ~200 ms
+busy / ~300 ms idle) and the PROCHOT-active bit (`MSR 0x64F` bit 0) polled every 50 ms:
+
+| Max clock | PROCHOT events / 60 s | Lowest battery voltage |
+|---|---|---|
+| 2.4 GHz | 0 | 7.09 V |
+| 2.5 GHz | 0 | 7.06 V |
+| **2.6 GHz** | **0** | **7.00 V** |
+| 2.7 GHz | 2 | 6.94 V |
+| 2.8 GHz | 0 | 6.94 V |
+| 3.9 GHz (none) | 1 | 6.84 V |
+
+Each 100 MHz costs ~40–60 mV of sag; events start near 6.9 V. This load is milder than real browser use,
+so the cap is 2.6 GHz down to 15 % and 2.4 GHz below, where the voltage is lowest.
+
+The cause is the battery: 5 years old and kept at full charge, it still shows 95 % capacity but has
+~360 mΩ internal resistance (0.4 V sag for +1.1 A at 100 %; a healthy pack is ~100–150 mΩ).
+
+### Plugged in: heat is the limit, and thermald
+No battery limit on AC, only heat (fanless). 3 min of 4-thread load per setting:
+
+| PL1 / PL2 | Burst (~20 s) | Sustained | Temperature |
+|---|---|---|---|
+| 7 / 12 W | 2,900 MHz | 2,315 MHz at 7 W | 63–70 °C |
+| **9 / 12 W** | 2,880 MHz | **2,560 MHz at 9 W** | 77–83 °C |
+| 9 / 15 W | 3,100 MHz, 93 °C | **~7 W, 2,305 MHz** | 73 °C |
+| 15 / 24 W (firmware) | 3,200 MHz, 93 °C in 10 s | **~7 W, 2,320 MHz** | 70–74 °C |
+
+Repeated 30 s bursts with 60 s idle between show why: every burst starts high again (PL2 is untouched),
+but when the package reaches ~94 °C, **thermald** (running without a `thermal-conf.xml`) rewrites
+PL1 in powercap to 6, then 7 W and keeps it there even after 60 s idle at 42 °C. With 12/20 and 15/24, later
+bursts fall to 7 W after ~10 s and average ~2,680 MHz, slower than 9/12 (~2,900 MHz, max 80 °C). 9/15 gained
+only 3 % per burst at 87–90 °C, too close to the 94 °C trip. So plugged in: 9 W / 12 W.
 
 ## Fix
 [`surface-powercap`](../fixes/power-cap/surface-powercap) sets the limits from the power source and
@@ -84,15 +118,17 @@ battery level:
 
 | | PL1 (sustained) | PL2 (bursts) | Max clock |
 |---|---|---|---|
-| Plugged in | 7 W | 12 W | 3.9 GHz (full) |
-| Battery ≥ 30 % | 7 W | 12 W | 2.4 GHz |
-| Battery 15–29 % | 7 W | 9 W | 2.4 GHz |
+| Plugged in | 9 W | 12 W | 3.9 GHz (full) |
+| Battery ≥ 30 % | 7 W | 12 W | 2.6 GHz |
+| Battery 15–29 % | 7 W | 9 W | 2.6 GHz |
 | Battery < 15 % | 7 W | 8 W | 2.4 GHz |
 
 It runs at boot and after resume ([`surface-powercap.service`](../fixes/power-cap/surface-powercap.service)),
 every minute to follow the charge ([`surface-powercap.timer`](../fixes/power-cap/surface-powercap.timer)),
 and when the charger is plugged in or unplugged ([`90-surface-powercap.rules`](../fixes/power-cap/90-surface-powercap.rules); on this unit the change sometimes only shows up at the next timer run, so allow up to a minute).
-The clock cap uses `scaling_max_freq`. It only writes when something changes and logs each change (`journalctl -u surface-powercap`).
+The clock cap uses `scaling_max_freq`. If thermald lowers PL1, the script leaves it until the power source
+or tier changes (it remembers its own last value in `/run/surface-powercap.last`), so the two don't fight.
+It only writes when something changes and logs each change (`journalctl -u surface-powercap`).
 [`install.sh`](../fixes/power-cap/install.sh) installs it; the `hardware` setup step runs it.
 Checked at 12 %: 8 W bursts hold 2,400–2,500 MHz where 12 W sat at 400 MHz.
 

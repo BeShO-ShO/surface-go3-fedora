@@ -1,34 +1,53 @@
 #!/bin/sh
-# Surface Go 3 (i3-10100Y): set the CPU package power limits from the power source and battery level.
-# The firmware allows 15 W / 24 W; on battery the CPU then spikes, the pack sags, the EC asserts
-# BD PROCHOT and the clock falls to 400 MHz. How much a burst the battery can take drops with its
-# charge (measured: 12 W fine at 26-40 %, 10 W stalls at 15 %, 9 W clean at 13-15 %).
-# Bursty everyday load (Chrome) still stalled at 35 %: single cores turbo to 3.2-3.9 GHz and the
-# current spikes are too short for the power limit to catch. So on battery the clock is also
-# capped at 2.4 GHz (0 stalls, vs 6 per 20 s at full turbo with 12 or 9 W bursts).
+# Surface Go 3 (i3-10100Y): set the CPU package power limits and clock cap from the power source and battery level.
+# The firmware allows 15 W / 24 W; on battery the CPU then spikes, the aged pack (~360 mOhm) sags, the EC asserts
+# BD PROCHOT and the clock falls to 400 MHz. How much a burst the battery can take drops with its charge
+# (measured: 12 W fine at 26-40 %, 10 W stalls at 15 %, 9 W clean at 13-15 %).
+# Bursty everyday load still stalled: single cores turbo to 3.2-3.9 GHz and the current spikes are too short for
+# the power limit to catch, so on battery the clock is capped too (2.4-2.6 GHz clean at 23-27 %, 2.7+ GHz had
+# PROCHOT events near 6.9 V).
+# Plugged in there is no battery limit, only heat: 9 W sustained holds ~2,560 MHz at <=83 C; above ~94 C thermald
+# lowers PL1 to 7 W and keeps it there, so higher limits end up slower. If thermald lowers PL1, it is left alone
+# until the power source or tier changes.
 # See issues/cpu-throttle-battery.md. Run by surface-powercap.service (boot, resume, timer, udev).
 # SPDX-License-Identifier: MIT
-PL1_W=7                              # sustained, always
+PL1_AC=9 PL1_BAT=7                          # sustained: plugged in / battery
 PL2_AC=12 PL2_HIGH=12 PL2_MID=9 PL2_LOW=8   # bursts: plugged in / >=30 % / 15-29 % / <15 %
 HIGH=30 LOW=15
-BAT_MAX_KHZ=2400000                  # clock cap on battery; full speed when plugged in
+KHZ_BAT=2600000 KHZ_BAT_LOW=2400000         # clock cap on battery: >=15 % / <15 %; full speed when plugged in
 
 P=/sys/class/powercap/intel-rapl:0
+C=/sys/devices/system/cpu
+S=/run/surface-powercap.last                # PL1 this script last wrote (to tell its own value from thermald's)
 [ -w $P/constraint_0_power_limit_uw ] || modprobe intel_rapl_msr 2>/dev/null
 ac=$(cat /sys/class/power_supply/ACAD/online 2>/dev/null || echo 0)
 cap=$(cat /sys/class/power_supply/BAT1/capacity 2>/dev/null || echo 100)
-if [ "$ac" = 1 ];          then pl2=$PL2_AC;   why="plugged in"
-elif [ "$cap" -ge $HIGH ]; then pl2=$PL2_HIGH; why="battery $cap %"
-elif [ "$cap" -ge $LOW ];  then pl2=$PL2_MID;  why="battery $cap %"
-else                            pl2=$PL2_LOW;  why="battery $cap %"
+if [ "$ac" = 1 ]; then
+    pl1=$PL1_AC pl2=$PL2_AC khz=$(cat $C/cpu0/cpufreq/cpuinfo_max_freq) why="plugged in"
+else
+    pl1=$PL1_BAT why="battery $cap %"
+    if   [ "$cap" -ge $HIGH ]; then pl2=$PL2_HIGH khz=$KHZ_BAT
+    elif [ "$cap" -ge $LOW ];  then pl2=$PL2_MID  khz=$KHZ_BAT
+    else                            pl2=$PL2_LOW  khz=$KHZ_BAT_LOW
+    fi
 fi
-C=/sys/devices/system/cpu
-if [ "$ac" = 1 ]; then khz=$(cat $C/cpu0/cpufreq/cpuinfo_max_freq); else khz=$BAT_MAX_KHZ; fi
-want1=$((PL1_W * 1000000)) want2=$((pl2 * 1000000))
+want1=$((pl1 * 1000000)) want2=$((pl2 * 1000000))
 have1=$(cat $P/constraint_0_power_limit_uw) have2=$(cat $P/constraint_1_power_limit_uw)
 havek=$(cat $C/cpu*/cpufreq/scaling_max_freq | sort -u)
-[ "$have1" = "$want1" ] && [ "$have2" = "$want2" ] && [ "$havek" = "$khz" ] && exit 0
-echo $want1 > $P/constraint_0_power_limit_uw
+last1=$(cat $S 2>/dev/null || echo 0)
+
+# thermald lowered PL1 below what this script set for the same tier: respect it.
+set1=$want1
+if [ "$have1" -lt "$want1" ] && [ "$last1" = "$want1" ]; then
+    set1=$have1
+    [ -e $S.held ] || { echo "PL1 held at $((have1 / 1000000)) W (lowered by thermald), not restoring $pl1 W"; : > $S.held; }
+else
+    rm -f $S.held
+    [ "$last1" = "$want1" ] || echo $want1 > $S
+fi
+
+[ "$have1" = "$set1" ] && [ "$have2" = "$want2" ] && [ "$havek" = "$khz" ] && exit 0
+[ "$have1" = "$set1" ] || echo $set1 > $P/constraint_0_power_limit_uw
 echo $want2 > $P/constraint_1_power_limit_uw
 for f in $C/cpu*/cpufreq/scaling_max_freq; do echo $khz > $f; done
-echo "CPU power limits ${PL1_W} W / ${pl2} W, max $((khz / 1000)) MHz ($why)"
+echo "CPU power limits $((set1 / 1000000)) W / ${pl2} W, max $((khz / 1000)) MHz ($why)"
