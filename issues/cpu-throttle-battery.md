@@ -1,6 +1,6 @@
 # CPU stalls at 400 MHz on battery (firmware power limits too high)
 
-**Status:** ✅ Fixed (battery: 7 W, bursts 12 / 9 / 8 W by charge, 2.6 / 2.4 GHz clock cap; plugged in: 9 W / 12 W) · **Core i3-10100Y units only**
+**Status:** ✅ Fixed (battery: 7 W, bursts and clock cap by charge, 3.5 → 2.4 GHz; plugged in: 9 W / 12 W) · **Core i3-10100Y units only**
 
 > This fix is for the **Core i3-10100Y** Surface Go 3. The **Pentium Gold 6500Y** unit never had
 > the problem and didn't need it. The setup installs the cap on both; on a 6500Y it most likely makes
@@ -90,8 +90,22 @@ busy / ~300 ms idle) and the PROCHOT-active bit (`MSR 0x64F` bit 0) polled every
 | 2.8 GHz | 0 | 6.94 V |
 | 3.9 GHz (none) | 1 | 6.84 V |
 
-Each 100 MHz costs ~40–60 mV of sag; events start near 6.9 V. This load is milder than real browser use,
-so the cap is 2.6 GHz down to 15 % and 2.4 GHz below, where the voltage is lowest.
+Each 100 MHz costs ~40–60 mV of sag; events start near 6.9–7.0 V. This load is milder than real browser use.
+
+The same sweep at higher charge, with a second, heavier pattern (~400 ms busy / ~150 ms idle), 45 s each
+(PROCHOT events, light / heavy):
+
+| Max clock | 97 → 90 % | 70 → 63 % | 50 → 44 % | 40 → 34 % |
+|---|---|---|---|---|
+| 2.6 GHz | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 2.8 GHz | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| 3.0 GHz | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 (35 %, 7.01 V) |
+| 3.2 GHz | 0 / 0 | 0 / 0 | **28** / 1 (44 %) | 0 / **25** (38 %) |
+| 3.5 GHz | 0 / 0 | 0 / 0 | 0 / 0 (46–47 %) | – |
+| 3.9 GHz (none) | 0 / 0 | 0 / **2** | 0 / 0 (48–49 %) | – |
+
+The safe clock drops sharply below ~45 %. Light-load clocks: 2,600 MHz at the 2.6 GHz cap, ~3,000 at 3.0 GHz,
+~3,250 at 3.5 GHz; heavy load stays ~2,600–2,800 MHz either way (the power limits hold it first).
 
 The cause is the battery: 5 years old and kept at full charge, it still shows 95 % capacity but has
 ~360 mΩ internal resistance (0.4 V sag for +1.1 A at 100 %; a healthy pack is ~100–150 mΩ).
@@ -119,8 +133,9 @@ battery level:
 | | PL1 (sustained) | PL2 (bursts) | Max clock |
 |---|---|---|---|
 | Plugged in | 9 W | 12 W | 3.9 GHz (full) |
-| Battery ≥ 30 % | 7 W | 12 W | 2.6 GHz |
-| Battery 15–29 % | 7 W | 9 W | 2.6 GHz |
+| Battery ≥ 60 % | 7 W | 12 W | 3.5 GHz |
+| Battery 35–59 % | 7 W | 12 W | 3.0 GHz |
+| Battery 15–34 % | 7 W | 9 W | 2.6 GHz |
 | Battery < 15 % | 7 W | 8 W | 2.4 GHz |
 
 It runs at boot and after resume ([`surface-powercap.service`](../fixes/power-cap/surface-powercap.service)),

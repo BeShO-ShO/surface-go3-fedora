@@ -4,17 +4,17 @@
 # BD PROCHOT and the clock falls to 400 MHz. How much a burst the battery can take drops with its charge
 # (measured: 12 W fine at 26-40 %, 10 W stalls at 15 %, 9 W clean at 13-15 %).
 # Bursty everyday load still stalled: single cores turbo to 3.2-3.9 GHz and the current spikes are too short for
-# the power limit to catch, so on battery the clock is capped too (2.4-2.6 GHz clean at 23-27 %, 2.7+ GHz had
-# PROCHOT events near 6.9 V).
+# the power limit to catch, so on battery the clock is capped too. Clock sweeps with the PROCHOT bit polled:
+# 3.5 GHz clean at 63-97 %, 3.0 GHz clean at 35-50 %, 3.2 GHz failed at 38-44 %, 2.6 GHz clean at 22-40 %.
 # Plugged in there is no battery limit, only heat: 9 W sustained holds ~2,560 MHz at <=83 C; above ~94 C thermald
 # lowers PL1 to 7 W and keeps it there, so higher limits end up slower. If thermald lowers PL1, it is left alone
 # until the power source or tier changes.
 # See issues/cpu-throttle-battery.md. Run by surface-powercap.service (boot, resume, timer, udev).
 # SPDX-License-Identifier: MIT
-PL1_AC=9 PL1_BAT=7                          # sustained: plugged in / battery
-PL2_AC=12 PL2_HIGH=12 PL2_MID=9 PL2_LOW=8   # bursts: plugged in / >=30 % / 15-29 % / <15 %
-HIGH=30 LOW=15
-KHZ_BAT=2600000 KHZ_BAT_LOW=2400000         # clock cap on battery: >=15 % / <15 %; full speed when plugged in
+PL1_AC=9 PL1_BAT=7                          # sustained: plugged in / battery (every tier)
+PL2_AC=12                                   # bursts plugged in
+# battery tiers: min charge %, PL2 W, max clock kHz (checked top-down; the last one catches the rest)
+TIERS="60:12:3500000 35:12:3000000 15:9:2600000 0:8:2400000"
 
 P=/sys/class/powercap/intel-rapl:0
 C=/sys/devices/system/cpu
@@ -26,10 +26,10 @@ if [ "$ac" = 1 ]; then
     pl1=$PL1_AC pl2=$PL2_AC khz=$(cat $C/cpu0/cpufreq/cpuinfo_max_freq) why="plugged in"
 else
     pl1=$PL1_BAT why="battery $cap %"
-    if   [ "$cap" -ge $HIGH ]; then pl2=$PL2_HIGH khz=$KHZ_BAT
-    elif [ "$cap" -ge $LOW ];  then pl2=$PL2_MID  khz=$KHZ_BAT
-    else                            pl2=$PL2_LOW  khz=$KHZ_BAT_LOW
-    fi
+    for t in $TIERS; do
+        min=${t%%:*} rest=${t#*:}
+        [ "$cap" -ge "$min" ] && { pl2=${rest%%:*} khz=${rest#*:}; break; }
+    done
 fi
 want1=$((pl1 * 1000000)) want2=$((pl2 * 1000000))
 have1=$(cat $P/constraint_0_power_limit_uw) have2=$(cat $P/constraint_1_power_limit_uw)
