@@ -1,7 +1,9 @@
 # Type Cover touchpad dead after boot / keys dead right after attaching
 
 **Status:** ✅ Symptom A (touchpad and Caps Lock light dead after boot / login): HID-BPF fix ·
-🧪 Symptom B (keys dead after attach): patched `hid-multitouch` (DKMS, testing since 2026-12-01)
+🧪 Symptom B (keys dead after attach): patched `hid-multitouch` (DKMS, testing since 2026-12-01) ·
+🧪 Symptom C (touchpad dead after boot with the patched driver, "feature report did not match"): driver 1.2
+(testing since 2026-12-21)
 
 ## Symptom A: touchpad dead after boot or after logging out and back in
 In about 4 of 15 boots, and on 2 of 5 logout → login cycles, the touchpad gives no pointer. The keyboard
@@ -77,7 +79,44 @@ Check after attaching: `journalctl -k | grep "Surface Go 3 Type Cover"` shows
 `mode-set feature usages neutralized`. Keep the HID-BPF fix installed as a fallback: if the module ever fails to
 build for a new kernel, the stock driver plus HID-BPF still covers boot, login and sleep. With the module
 active, the HID-BPF loader sees an already-fixed descriptor and skips it, so there's no extra rebind.
-Remove: `sudo dkms remove hid-multitouch-sgo3/1.1 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.1`.
+Remove: `sudo dkms remove hid-multitouch-sgo3/1.2 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.2`.
+
+Correction (2026-12-21): versions up to 1.1 said Input Mode is sent "once at probe". In fact `mt_set_modes()`
+sends it at probe, on every open and close of the touchpad, at suspend and at resume, and the HID-BPF fallback
+stands down when the module is active. Version 1.2 (below) limits it to probe and resume.
+
+## Symptom C: touchpad dead after boot with the patched driver
+2026-12-21, kernel 7.3.9, driver 1.1: after one boot the touchpad gave no input at all; keyboard fine. The
+only difference from 24 good boots before it was one kernel line while the driver was setting the touchpad up:
+```
+hid-multitouch 0003:045E:09B5.0004: Returned feature report did not match the request
+```
+A driver rebind (`echo <id> > /sys/bus/hid/drivers/hid-multitouch/unbind`, then `bind`) brought it back
+without reattaching.
+
+### Cause
+At probe `hid-multitouch` fetches three feature reports from the touchpad (GET_REPORT): report 6 (contact
+max + button type, fetched twice), and reports 13 and 68 (the Windows certification blobs). The cover's
+keyboard interface has **no OUT endpoint**, so Caps Lock / Num Lock LED updates are SET_REPORT requests on the
+same control endpoint (ep0) as the touchpad's feature requests. The firmware mishandles the two overlapping.
+Reproduced through hidraw with the stock request sequence:
+
+| test | result |
+|---|---|
+| 900 feature GETs (6, 13, 68) back to back | all correct |
+| same, Caps Lock LED toggled every 4 ms via evdev | wrong-ID replies, mostly the previous reply repeated (asked 68, got 13): the boot-time error |
+| heavier LED flood | ep0 timeouts (-110), protocol errors (-71), `control queue full`; the cover usually resets itself; once it stayed dead with ep0 stuck while raw input reports still reached hidraw |
+| 20 plain rebinds; 10 rebinds with the LED toggled every 10 ms | all clean |
+
+So a dead boot needs an unlucky overlap during the ~50 ms probe (1 in 25 boots here). What touched ep0 at that
+moment on the bad boot isn't in the logs.
+
+### Fix: driver 1.2, fewer control requests
+Same DKMS module, plus: for this cover the probe no longer fetches the feature reports. The two values that
+matter are filled in as the cover reports them (contact max 5, button type clickpad; read once by hand: report
+6 = `06 05`), and the certification blobs aren't needed. `mt_set_modes()` is skipped on open, close and suspend,
+so Input Mode goes out only at probe and resume. That leaves one control request per boot instead of 4–5, plus
+none per login. Checked after loading: `INPUT_PROP_BUTTONPAD` set, 5 slots, touch and gestures work.
 
 Reported in [linux-surface #2382](https://github.com/linux-surface/linux-surface/issues/2382#issuecomment-7301721560).
 

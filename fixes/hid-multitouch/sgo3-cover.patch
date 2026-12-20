@@ -1,6 +1,63 @@
 --- a/drivers/hid/hid-multitouch.c
 +++ b/drivers/hid/hid-multitouch.c
-@@ -1731,6 +1731,51 @@
+@@ -517,6 +517,23 @@
+ 	.attrs = sysfs_attrs
+ };
+ 
++/*
++ * Surface Go 3 Type Cover (045e:09b5).  Its keyboard has no OUT endpoint, so
++ * Caps Lock LED updates share the control endpoint with the touchpad's feature
++ * requests, and the firmware mishandles the two overlapping: it answers a
++ * GET_REPORT with the wrong (usually the previous) report, stalls ep0 or
++ * resets itself.  Send it as few control requests as possible: no feature
++ * fetches at probe (values below, as the cover reports them) and Input Mode
++ * only at probe and resume.
++ */
++#define SGO3_COVER_MAXCONTACTS	5
++
++static bool mt_is_sgo3_cover(struct hid_device *hdev)
++{
++	return hdev->bus == BUS_USB && hdev->vendor == USB_VENDOR_ID_MICROSOFT &&
++	       hdev->product == 0x09b5;
++}
++
+ static void mt_get_feature(struct hid_device *hdev, struct hid_report *report)
+ {
+ 	struct mt_device *td = hid_get_drvdata(hdev);
+@@ -570,7 +587,10 @@
+ 
+ 	switch (usage->hid) {
+ 	case HID_DG_CONTACTMAX:
+-		mt_get_feature(hdev, field->report);
++		if (mt_is_sgo3_cover(hdev))
++			field->value[0] = SGO3_COVER_MAXCONTACTS;
++		else
++			mt_get_feature(hdev, field->report);
+ 
+ 		td->maxcontacts = field->value[0];
+ 		if (!td->maxcontacts &&
+@@ -587,7 +607,10 @@
+ 			break;
+ 		}
+ 
+-		mt_get_feature(hdev, field->report);
++		if (mt_is_sgo3_cover(hdev))
++			field->value[usage->usage_index] = MT_BUTTONTYPE_CLICKPAD;
++		else
++			mt_get_feature(hdev, field->report);
+ 		switch (field->value[usage->usage_index]) {
+ 		case MT_BUTTONTYPE_CLICKPAD:
+ 			td->is_buttonpad = true;
+@@ -600,7 +623,7 @@
+ 		break;
+ 	case 0xff0000c5:
+ 		/* Retrieve the Win8 blob once to enable some devices */
+-		if (usage->usage_index == 0)
++		if (usage->usage_index == 0 && !mt_is_sgo3_cover(hdev))
+ 			mt_get_feature(hdev, field->report);
+ 		break;
+ 	}
+@@ -1731,6 +1754,53 @@
  	}
  }
  
@@ -31,9 +88,11 @@
 +	}
 +
 +	/*
-+	 * Report ID 8: Input Mode (0x52) is left intact.  It is sent once at
-+	 * probe and switches the cover from mouse to touchpad (PTP) mode;
-+	 * without it there are no multi-finger gestures.
++	 * Report ID 8: Input Mode (0x52) is left intact.  It switches the
++	 * cover from mouse to touchpad (PTP) mode; without it there are no
++	 * multi-finger gestures.  mt_set_modes() would send it on every
++	 * open/close and suspend too; mt_is_sgo3_cover() limits it to probe
++	 * and resume.
 +	 */
 +
 +	/* Report ID 16: Surface Switch (0x57) and Button Switch (0x58) */
@@ -52,7 +111,7 @@
  static const __u8 *mt_report_fixup(struct hid_device *hdev, __u8 *rdesc,
  			     unsigned int *size)
  {
-@@ -1764,6 +1809,10 @@
+@@ -1764,6 +1834,10 @@
  	    hdev->product == USB_DEVICE_ID_LENOVO_YOGABOOK9I)
  		mt_yogabook9_fixup(hdev, rdesc, size);
  
@@ -63,3 +122,32 @@
  	return rdesc;
  }
  
+@@ -2215,6 +2289,9 @@
+ {
+ 	struct mt_device *td = hid_get_drvdata(hdev);
+ 
++	if (mt_is_sgo3_cover(hdev))
++		return 0;
++
+ 	/* High latency is desirable for power savings during S3/S0ix */
+ 	if ((td->mtclass.quirks & MT_QUIRK_DISABLE_WAKEUP) ||
+ 	    !hid_hw_may_wakeup(hdev))
+@@ -2257,6 +2334,8 @@
+ 
+ static void mt_on_hid_hw_open(struct hid_device *hdev)
+ {
++	if (mt_is_sgo3_cover(hdev))
++		return;
+ 	mt_set_modes(hdev, HID_LATENCY_NORMAL, TOUCHPAD_REPORT_ALL);
+ }
+ 
+@@ -2264,6 +2343,9 @@
+ {
+ 	struct mt_device *td = hid_get_drvdata(hdev);
+ 
++	if (mt_is_sgo3_cover(hdev))
++		return;
++
+ 	if (td->mtclass.quirks & MT_QUIRK_KEEP_LATENCY_ON_CLOSE)
+ 		mt_set_modes(hdev, HID_LATENCY_NORMAL, TOUCHPAD_REPORT_NONE);
+ 	else

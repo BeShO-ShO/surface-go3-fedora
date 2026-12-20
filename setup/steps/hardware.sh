@@ -21,7 +21,7 @@ dnf_install dkms kernel-devel-matched gcc patch make
 say "Type Cover touchpad: HID-BPF fix"
 bash "$FIXES/hid-bpf/install.sh"
 
-say "Type Cover: hid-multitouch with the same fix before the first probe (DKMS)"
+say "Type Cover: hid-multitouch with the same fix before the first probe, minimal control requests (DKMS)"
 SUDO bash "$FIXES/hid-multitouch/install.sh"
 
 say "Volume rocker hold-to-repeat: patched intel-hid (DKMS)"

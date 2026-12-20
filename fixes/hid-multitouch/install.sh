@@ -3,10 +3,13 @@
 # Type Cover (045e:09b5) touchpad's mode-set feature usages in report_fixup, i.e.
 # before the first probe. Same bytes as the HID-BPF fix (linux-surface#2382), but it
 # also covers the first bind after attaching the cover (keys dead ~22 s otherwise).
+# 1.2: no feature fetches at probe, Input Mode only at probe/resume (not on every
+# open/close or suspend): the cover mishandles control requests that overlap
+# keyboard LED updates (touchpad dead after boot, "feature report did not match").
 # Run: sudo bash install.sh [kernel-tag]   (source fetched for the running kernel)
-# Remove: sudo dkms remove hid-multitouch-sgo3/1.1 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.1
+# Remove: sudo dkms remove hid-multitouch-sgo3/1.2 --all && sudo rm -rf /usr/src/hid-multitouch-sgo3-1.2
 set -e
-NAME=hid-multitouch-sgo3; V=1.1; SRC=/usr/src/$NAME-$V
+NAME=hid-multitouch-sgo3; V=1.2; SRC=/usr/src/$NAME-$V
 TAG=${1:-v$(uname -r | cut -d- -f1)}
 BASE=https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/hid
 here=$(dirname "$(readlink -f "$0")")

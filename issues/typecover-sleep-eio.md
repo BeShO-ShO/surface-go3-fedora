@@ -25,7 +25,9 @@ s2idle itself is fine. An `rtcwake` test with the cover detached got full SLP_S0
 ## Fix
 The [HID-BPF fix](typecover-dead-after-boot.md#fix-hid-bpf-descriptor-fixup) (`fixes/hid-bpf/`) hides the
 mode-setting usages from `hid-multitouch`, so `mt_suspend` has nothing to send and nothing to wait for. It
-also fixes the dead touchpad / Caps Lock light after boot. No sleep hook needed.
+also fixes the dead touchpad / Caps Lock light after boot. No sleep hook needed. The
+[patched hid-multitouch](typecover-dead-after-boot.md#fix-driver-12-fewer-control-requests) (1.2) skips
+`mt_suspend`'s requests for this cover entirely; up to 1.1 it still sent Input Mode at suspend.
 
 ## Result
 | | before | sleep hook (old) | HID-BPF fix |
