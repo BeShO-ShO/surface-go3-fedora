@@ -56,8 +56,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 ## Fix files
 ```
 setup/                                      stock Fedora -> this setup: setup.sh + steps/, settings, Clapper patch,
-                                            rEFInd dark-theme generator, theme restore-to-stock, GNOME Software
-                                            login delay (see SETUP.md)
+                                            rEFInd dark-theme generator, theme restore-to-stock (see SETUP.md)
 fixes/
 ├── hid-bpf/                                Type Cover touchpad HID-BPF fix (dead touchpad/Caps Lock, 10 s suspend) + install.sh
 ├── hid-multitouch/                         DKMS hid-multitouch with the same fix before first probe (keys dead after attach)

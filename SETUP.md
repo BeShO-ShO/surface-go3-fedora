@@ -36,7 +36,7 @@ password, then runs on its own. If the update installs a new kernel it stops and
 | `hardware` | Type Cover [HID-BPF fix](issues/typecover-sleep-eio.md) + [patched hid-multitouch](issues/typecover-dead-after-boot.md), [volume rocker repeat](issues/volume-rocker-hold.md) (both DKMS, signed with the rEFInd key), [rotation after resume](issues/auto-rotate.md), [battery-aware CPU power cap](issues/cpu-throttle-battery.md) (for the i3-10100Y; harmless on the 6500Y) |
 | `extensions` | Dash to Dock, TouchUp, [Tabula OSK](https://github.com/BeShO-ShO/tabula-osk), [On-Screen Touchpad](issues/onscreen-touchpad.md), [Smooth Brightness](issues/auto-brightness-pumping.md), System Monitor, User Themes, with this repo's patches |
 | `theme` | Colloid-Light (apps, libadwaita, top bar; GNOME-style window buttons), Papirus-Light icons, Phinger cursor |
-| `settings` | Extension settings, dock favourites, wallpaper, key repeat 300/60 ms, battery %, Alt+Tab windows, list view in Files, Tabula font + layout, scale 125 %, Firefox AV1 off, IBus emoji preload off, GNOME Software started 60 s after login |
+| `settings` | Extension settings, dock favourites, wallpaper, key repeat 300/60 ms, battery %, Alt+Tab windows, list view in Files, Tabula font + layout, scale 125 %, Firefox AV1 off, IBus emoji preload off |
 | `apps` | Brave, Rnote, Plex, Emby, Trayscale, Extension Manager (Flathub); [patched Clapper](setup/clapper); `clapper-folder`, "Play in Clapper" in Files, `sudo-askpass` |
 | `camera` | *(optional)* full-resolution photo launcher ([cameras](issues/cameras.md)) |
 | `waydroid` | *(optional)* [Android 17 + Play Store](issues/waydroid-android.md), app-grid launchers that open the Waydroid window |
@@ -79,7 +79,6 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 | Patched rEFInd (boot indicator) | `sudo bash fixes/refind/install-efi.sh /usr/share/rEFInd/refind/refind_x64.efi` (stock rEFInd, `.sbat` fix kept) |
 | An extension | `gnome-extensions uninstall <uuid>` |
 | CPU power cap | see *Undo* in [issues/cpu-throttle-battery.md](issues/cpu-throttle-battery.md), reboot |
-| GNOME Software login delay | `rm -r ~/.config/systemd/user/gnome-software.service.d && systemctl --user daemon-reload` |
 | One-word LAN names via router DNS | `sudo rm /etc/systemd/resolved.conf.d/single-label.conf && sudo systemctl restart systemd-resolved` |
 | IBus emoji preload off | `gsettings set org.freedesktop.ibus.panel.emoji load-emoji-at-startup true` |
 | Waydroid app-grid launchers | `bash fixes/waydroid/launchers/install.sh --undo` |

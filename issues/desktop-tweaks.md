@@ -95,10 +95,11 @@ Now ~11 s even at 11 % battery. Two things also kept the 2-core CPU busy while G
 - **IBus emoji preload:** `ibus-extension-gtk3` spent 8.8 s of CPU loading the emoji data at login.
   `org.freedesktop.ibus.panel.emoji load-emoji-at-startup=false` (in `settings.ini`) loads it on first
   use of the emoji picker (Super+.) instead.
-- **GNOME Software:** its catalog refresh (with `dnf5daemon` and `fwupd`) takes about a minute of a full
-  core and started 5 s into the login. A user drop-in,
-  [`delay.conf`](../setup/files/systemd-user/gnome-software.service.d/delay.conf), starts it 60 s after
-  login at `Nice=10`. Update notifications still work. Undo: `rm -r ~/.config/systemd/user/gnome-software.service.d`.
+- **GNOME Software (tried, removed 2026-12-21):** its catalog refresh (with `dnf5daemon` and `fwupd`) takes
+  about a minute of a full core and starts 5 s into the login. A drop-in with `ExecStartPre=/bin/sleep 60`
+  kept it out of the login, but clicking the Software icon uses the same service, so opening Software in
+  the first minute after login waited for the sleep to end (up to 60 s). Removed; Software starts at login
+  as stock again.
 
 Extensions cost only ~0.5–1 s of the login (measured with `disable-user-extensions`), so they stay.
 
