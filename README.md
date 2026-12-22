@@ -89,4 +89,4 @@ sudo turbostat --quiet --show Bzy_MHz,PkgWatt,PkgTmp -i 2  # real clock, package
 ```
 
 ## License
-Scripts: [MIT](LICENSE). Write-ups: CC BY 4.0.
+Scripts: [MIT](LICENSE). Write-ups: CC BY 4.0. The Clapper patch follows [Clapper's own licenses](setup/clapper/README.md#license) (GPL/LGPL).
