@@ -1,0 +1,114 @@
+Draft of a report for the linux-media list. Not sent yet.
+
+Subject: media: i2c: ov8865: unbinned modes run at half the expected frame rate; analogue gain 2048 wraps
+
+Hello,
+
+I see two problems with the rear camera (ov8865, 4 lanes, IPU3) of a Microsoft
+Surface Go 3 on 7.3.10 (Fedora 45, 7.3.10-300.fc45.x86_64). The code in
+question is unchanged in Linus' tree as of today.
+
+1. Unbinned modes run at 15 fps instead of 30
+---------------------------------------------
+
+3264x2448 streams at 15 fps, while pixel rate, HTS and VTS promise 30:
+
+  288000000 / (3888 * 2470) = 30.0
+
+The measured line time is 27 us, twice 3888 / 288 MHz = 13.5 us. I measured it
+independently of the frame rate, from the exposure values at which the bands
+of 100 Hz lamp flicker disappear (multiples of about 370 lines = 10 ms).
+
+Commit 295786e53516 ("media: i2c: Update HTS values in ov8865") raised HTS
+from 1944 to 3888 for the 3264x2448 and 3264x1836 modes, so that it is larger
+than the output width. That makes sense for the HBLANK control, but the same
+value is written to the HTS register. My reading, without a datasheet, is that
+the register counts SCLK cycles, and that the sensor reads two pixels per cycle
+in these modes, so 1944 was right for the register.
+
+Test: writing 1944 to 0x380c/0x380d over I2C while streaming changed the rate
+from 15 to 30 fps at once, without CSI-2 errors and with an intact picture. With
+the first change below, built for 7.3.10, 3264x2448 capture (scaled to
+1920x1080 by the ImgU) runs at 30-31 fps, and the binned mode still does 31.
+
+The change keeps the controls as they are and only fixes the register. It keys
+on pll2_binning because in the current mode list that is what separates the two
+groups. You may prefer a separate register value per mode. I could only test
+3264x2448 and the 1632x1224 mode, not 3264x1836 or 800x600.
+
+--- a/drivers/media/i2c/ov8865.c
++++ b/drivers/media/i2c/ov8865.c
+@@ -1908,6 +1908,7 @@ static int ov8865_mode_black_level_confi
+ static int ov8865_mode_configure(struct ov8865_sensor *sensor,
+ 				 const struct ov8865_mode *mode, u32 mbus_code)
+ {
++	unsigned int hts;
+ 	int ret;
+ 
+ 	/* Output Size X */
+@@ -1924,11 +1925,18 @@ static int ov8865_mode_configure(struct
+ 
+ 	/* Horizontal Total Size */
+ 
+-	ret = ov8865_write(sensor, OV8865_HTS_H_REG, OV8865_HTS_H(mode->hts));
++	/*
++	 * Without binning the sensor reads two pixels per SCLK cycle, and the
++	 * register counts SCLK cycles: program half of the length in pixels,
++	 * or the frame rate is half of what the pixel rate and HTS promise.
++	 */
++	hts = mode->pll2_binning ? mode->hts : mode->hts / 2;
++
++	ret = ov8865_write(sensor, OV8865_HTS_H_REG, OV8865_HTS_H(hts));
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = ov8865_write(sensor, OV8865_HTS_L_REG, OV8865_HTS_L(mode->hts));
++	ret = ov8865_write(sensor, OV8865_HTS_L_REG, OV8865_HTS_L(hts));
+ 	if (ret)
+ 		return ret;
+ 
+If you want it as a patch, I think this applies:
+Fixes: 295786e53516 ("media: i2c: Update HTS values in ov8865")
+
+Related, not addressed here: in the 1632x1224 mode the measured line time is
+26.7 us (374.5 lines = 10 ms), but HTS / pixel rate gives 1923 / 288 MHz = 6.7 us.
+The frame rate is right there, but the pixel rate control is 4 times too high for
+userspace that converts exposure lines to time.
+
+2. Analogue gain 2048 gives half the gain of 1920
+-------------------------------------------------
+
+The control is 128..2048 in steps of 128. In raw frames the signal follows the
+gain up to 1920 (15x), but 2048 gives about 8x instead of 16x. An auto exposure
+algorithm that reaches the maximum therefore sees the picture get darker and
+starts to oscillate. 2047 works, so it looks as if bit 11 is not part of the
+gain.
+
+Values between the steps of 128 work too, so the step can be 1:
+
+--- a/drivers/media/i2c/ov8865.c
++++ b/drivers/media/i2c/ov8865.c
+@@ -2529,7 +2537,7 @@ static int ov8865_ctrls_init(struct ov88
+ 
+ 	/* Gain */
+ 
+-	v4l2_ctrl_new_std(handler, ops, V4L2_CID_ANALOGUE_GAIN, 128, 2048, 128,
++	v4l2_ctrl_new_std(handler, ops, V4L2_CID_ANALOGUE_GAIN, 128, 2047, 1,
+ 			  128);
+ 
+ 	/* White Balance */
+
+Fixes: 11c0d8fdccc5 ("media: i2c: Add support for the OV8865 image sensor")
+
+How this was found
+------------------
+
+I used an AI assistant (Claude) for the analysis, the measurements, the code and
+this text. The hint for the HTS value came from the register tables in the
+Windows driver for this sensor, which has 1942 for its otherwise nearly identical
+full size mode. No code was taken from it; the values above come from the kernel's
+own history and from measurements. Both changes have been running on this tablet
+since 23 December, as an out-of-tree module. They apply to Linus' tree, but I
+have not built or run that version.
+
+I can test patches on this device.

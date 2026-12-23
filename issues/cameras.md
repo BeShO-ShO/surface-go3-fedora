@@ -51,7 +51,8 @@ this `install.sh`, which downloads the source first, has not been run as a whole
 
 ## Sensor quirks found on the way
 
-Measured from raw frames; useful to anyone working on these drivers:
+Measured from raw frames; useful to anyone working on these drivers. Details, tools and draft reports for the
+kernel developers: [research/cameras](../research/cameras/README.md).
 
 - `ov8865`: analogue gain works in fine steps up to 2047 (16x), but the driver offers steps of 128, and its
   maximum, 2048, gives only 8x.

@@ -57,6 +57,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 ```
 setup/                                      stock Fedora -> this setup: setup.sh + steps/, settings, Clapper patch,
                                             rEFInd dark-theme generator, theme restore-to-stock (see SETUP.md)
+research/cameras/                           camera measurements, tools and draft kernel reports (ov8865, ov5693)
 fixes/
 ├── hid-bpf/                                Type Cover touchpad HID-BPF fix (dead touchpad/Caps Lock, 10 s suspend) + install.sh
 ├── hid-multitouch/                         DKMS hid-multitouch: same fix before first probe, no probe/open/close feature requests

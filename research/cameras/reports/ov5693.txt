@@ -1,0 +1,69 @@
+Draft of a report for the linux-media list. Not sent yet.
+
+Subject: media: i2c: ov5693: pixel rate is 4.8 % too high; analogue gain is not monotonic
+
+Hello,
+
+two observations about the front camera (ov5693, IPU3) of a Microsoft Surface
+Go 3 on 7.3.10 (Fedora 45, 7.3.10-300.fc45.x86_64).
+
+1. The pixel rate seems to be 160 MHz, not 167.68 MHz
+-----------------------------------------------------
+
+2592x1944, HTS 2688, default VTS 2078:
+
+  expected at 167.68 MHz:  33.31 ms per frame
+  expected at 160 MHz:     34.91 ms per frame
+  measured:                34.91 ms per frame (28.6 fps)
+
+A second measurement that does not use the frame time agrees: the bands of
+100 Hz lamp flicker are weakest near 595 and 1200 lines of exposure, so 10 ms is
+about 595 lines (160 MHz / 2688 = 595 lines, 167.68 MHz / 2688 = 624).
+
+OV5693_PIXEL_RATE equals 419.2 MHz * 2 * 2 lanes / 10 bits, the rate on the
+CSI-2 link. The sensor seems to read its pixels at a lower rate from another
+clock; 19.2 MHz * 25 / 3 would be 160 MHz, and 0x3099 is 0x19 = 25, but I have no
+datasheet to confirm that.
+
+The effect in practice: exposure times come out 4.8 % too long. Userspace that
+picks multiples of 10 ms against lamp flicker misses them, and faint bands
+remain that move with every frame. With 160 MHz in the camera algorithm the
+bands dropped from about 0.23 % to 0.04-0.07 % of the brightness.
+
+I have not changed the driver, only userspace. Would a separate value for
+V4L2_CID_PIXEL_RATE (and for the VTS and frame interval calculations) be the
+right fix, with the link frequency left alone?
+
+2. The analogue gain is not monotonic
+-------------------------------------
+
+Mean of the green pixels in raw frames, black level (16) subtracted, same scene
+and exposure. "Register" is the value the 7.3 driver writes to 0x350a, which is
+the control value shifted left by 4:
+
+  control   register   signal relative to control 16
+     16       0x100       1.0
+     47       0x2f0       3.0
+     56       0x380       3.6
+     62       0x3e0       4.0
+     64       0x400       2.0
+     96       0x600       3.0
+    120       0x780       3.6
+    126       0x7e0       1.9
+
+So the signal follows the register up to 0x3e0, halves at 0x400, rises again and
+drops once more near the end. Nothing above 0x3e0 gives more signal than 0x3e0.
+I did not measure below 0x100, so I can't say what the absolute gains are.
+
+This matters more with "media: i2c: Expand gain values for ov5693"
+(1b630dc0e6c6), because the control now takes the register value directly, up to
+2047. An auto exposure algorithm that uses the whole range will see the picture
+get darker when it raises the gain past 0x3ff. Limiting the maximum to 0x3e0, or
+wherever the datasheet puts it, would avoid that. I have not run the new code;
+the table was measured with 7.3.10.
+
+How this was found
+------------------
+
+I used an AI assistant (Claude) for the measurements, the analysis and this text.
+I can test patches on this device.
