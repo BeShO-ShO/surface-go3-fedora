@@ -1,0 +1,103 @@
+diff --git a/build-ipa.sh b/build-ipa.sh
+index 09680f7..badaffc 100755
+--- a/build-ipa.sh
++++ b/build-ipa.sh
+@@ -39,7 +39,7 @@ ls $INC/libcamera/base/log.h
+ rm -rf ipu3-ipa
+ git clone -q https://gitlab.freedesktop.org/camera/ipu3-ipa.git
+ git -C ipu3-ipa checkout -q 4ff2368
+-git -C ipu3-ipa apply /work/0001-*.patch
++git -C ipu3-ipa apply /work/000*.patch
+ cd ipu3-ipa
+ # the Intel libraries to link with (and their libc++, for the linker's checks)
+ export LIBRARY_PATH=/work/blobs/lib LD_LIBRARY_PATH=/work/blobs/lib
+diff --git a/build-libcamera.sh b/build-libcamera.sh
+index 2fa1fa9..ad59dcc 100755
+--- a/build-libcamera.sh
++++ b/build-libcamera.sh
+@@ -1,6 +1,6 @@
+ #!/bin/bash
+ # Rebuild Fedora 45's libcamera (0.7.2-6.fc45) with four fixes, as
+-# Release 6.1.ipu3, into ./out/libcamera-rpms:
++# Release 6.4.ipu3, into ./out/libcamera-rpms:
+ # - 0100: no abort when an app (e.g. Chromium) asks for a small 16:9 size
+ #   such as 640x360. calculateBDSHeight() computes iif.height - 540
+ #   unsigned; it wraps for IF heights below 540, and std::clamp(lo > hi)
+@@ -44,7 +44,7 @@ dnf -y -q install rpm-build dnf5-plugins </dev/null
+ [ -f libcamera-0.7.2-6.fc45.src.rpm ] || dnf -q download --srpm libcamera-0.7.2-6.fc45
+ rm -rf $TOP; mkdir -p $TOP
+ rpm -i --define "_topdir $TOP" libcamera-0.7.2-6.fc45.src.rpm
+-cp 0100-*.patch 0101-*.patch 0102-*.patch 0103-*.patch $TOP/SOURCES/
++cp 010[0-6]-*.patch $TOP/SOURCES/
+ SPEC=$TOP/SPECS/libcamera.spec
+ sed -i \
+   -e "/^Patch02:/a\\
+@@ -55,19 +55,24 @@ sed -i \
+ Patch100: 0100-ipu3-imgu-skip-IF-heights-below-the-max-crop.patch\\
+ Patch101: 0101-ipu3-agc-flicker-free-exposure-50Hz.patch\\
+ Patch102: 0102-sensor-surface-go-3-cameras-mirrored.patch\\
+-Patch103: 0103-ipu3-imgu-input-bayer-order-after-flips.patch" \
+-  -e 's/^Release: 6%{?dist}$/Release: 6.1.ipu3%{?dist}/' \
++Patch103: 0103-ipu3-imgu-input-bayer-order-after-flips.patch\\
++Patch104: 0104-ipu3-advertise-sizes-above-720p.patch\\
++Patch105: 0105-ipu3-imgu-search-all-IF-sizes.patch\\
++Patch106: 0106-sensor-ov5693-ov8865-control-delays.patch" \
++  -e 's/^Release: 6%{?dist}$/Release: 6.4.ipu3%{?dist}/' \
+   -e '/^%changelog$/a\
+-* Sat Dec 19 2026 Petr Karnakov <contact@pkarnakov.com> - 0.7.2-6.1.ipu3\
++* Sat Dec 19 2026 Petr Karnakov <contact@pkarnakov.com> - 0.7.2-6.4.ipu3\
+ - ipu3: bound the IF search (std::clamp abort in WirePlumber for 640x360)\
+ - ipu3: AGC exposure times in whole 10 ms periods (50 Hz flicker)\
+ - sensor: Surface Go 3 cameras (ov5693, ov8865) mounted mirrored,\
+   only the full mode for the ov5693 (frame sync errors when binned)\
+ - ipu3: ImgU input in the Bayer order after the sensor flips\
++- Local additions (BeShO-ShO): 0104 sizes above 720p, 0105 wider crop,\
++  0106 control delays of the ov5693 and ov8865\
+ ' $SPEC
+-grep -nE "^(Release|Patch02|Patch10[0-3]):" $SPEC
++grep -nE "^(Release|Patch02|Patch10[0-6]):" $SPEC
+ # the spec must have taken the patches and the new release
+-[ "$(grep -cE '^(Patch10[0-3]:|Release: 6\.1\.ipu3)' $SPEC)" = 5 ]
++[ "$(grep -cE '^(Patch10[0-6]:|Release: 6\.4\.ipu3)' $SPEC)" = 8 ]
+ dnf -y -q builddep $SPEC </dev/null
+ rpmbuild -bb --nocheck --define "_topdir $TOP" $SPEC 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\] |^(Compiling|Linking|\+ )'
+ rm -rf /work/RPMS; cp -a $TOP/RPMS/x86_64 /work/RPMS
+diff --git a/fetch-blobs.sh b/fetch-blobs.sh
+index f9f58d8..c7472ab 100755
+--- a/fetch-blobs.sh
++++ b/fetch-blobs.sh
+@@ -7,7 +7,7 @@
+ #   .cpf is a 32-byte CPFF header around the AIQB that Intel's library
+ #   reads. Its black level (~16600 on the 16-bit scale) is not what the
+ #   sensor gives under Linux: the ISP then over-subtracts and the picture
+-#   turns yellow-green. It is set to 4096 (neutral; 1024..8192 tried) and the
++#   turns yellow-green. It is set to 3584 (the sensors give ~4096; 3584 was the most neutral) and the
+ #   AIQB checksum (u32 sum of the file, the field zeroed) recomputed.
+ # - lib/: Intel's IPU3 3A libraries (libia_*, libSkyCamAICKBL) and the libc++
+ #   they were built with, from the ChromeOS recovery image of soraka (HP
+@@ -38,7 +38,7 @@ REC=chromeos_16700.66.0_soraka_recovery_lts-channel_SorakaMPKeys-v9.bin
+ REC_URL=https://dl.google.com/dl/edgedl/chromeos/recovery/$REC.zip
+ MSI_SHA256=2bc1926173b119674b4e458f11dd71cc2e72ce2c100e8112fbd8876fb77c70dd
+ ROOTA_SHA256=73d8d68fce2d27b2ec924a8f464555d73b82c66b29eb0646bceb4287239036b2
+-BLACK_LEVEL=4096
++BLACK_LEVEL=3584
+ mkdir -p $W $TOP/blobs/lib
+ cd $W
+ 
+diff --git a/install-libcamera.sh b/install-libcamera.sh
+index 367317b..af1be04 100755
+--- a/install-libcamera.sh
++++ b/install-libcamera.sh
+@@ -12,10 +12,10 @@ set -euo pipefail
+ cd "$(dirname "$(readlink -f "$0")")"
+ case "$PWD" in *[[:space:]]*) echo "the repository path must not contain spaces"; exit 1;; esac
+ R=out/libcamera-rpms
+-ls $R/libcamera-0.7.2-6.1.ipu3.fc45.x86_64.rpm >/dev/null
++ls $R/libcamera-0.7.2-6.4.ipu3.fc45.x86_64.rpm >/dev/null
+ pkgs=()
+ for n in $({ rpm -qa --qf '%{NAME}\n' 'libcamera*'; echo libcamera-tools; } | sort -u); do
+-  f=$R/$n-0.7.2-6.1.ipu3.fc45.x86_64.rpm
++  f=$R/$n-0.7.2-6.4.ipu3.fc45.x86_64.rpm
+   if [ -f $f ]; then pkgs+=("./$f"); fi
+ done
+ printf '%s\n' "${pkgs[@]}"

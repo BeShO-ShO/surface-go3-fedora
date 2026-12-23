@@ -1,6 +1,6 @@
 #!/bin/bash
 # Full-resolution photo launcher for the Surface Go 3 cameras (rear 3200x1800 with its own focus
-# sweep, front 2560x1080). Camera apps only get 1280x720 through PipeWire. See issues/cameras.md.
+# sweep, front 2560x1080). On stock Fedora, camera apps only get 1280x720 through PipeWire. See issues/cameras.md.
 set -euo pipefail
 source "$(dirname "$0")/../lib.sh"
 

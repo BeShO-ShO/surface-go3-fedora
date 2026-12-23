@@ -32,7 +32,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 | [Auto-brightness jumps around in dim light](issues/auto-brightness-pumping.md) | ✅ extension |
 | [Auto-rotate off with cover attached / stuck after resume](issues/auto-rotate.md) | ℹ️ / ✅ |
 | [Volume rocker doesn't repeat when held (`intel-hid`)](issues/volume-rocker-hold.md) | ✅ DKMS patch |
-| [Cameras](issues/cameras.md) | ℹ️ work on stock kernel |
+| [Cameras](issues/cameras.md) | ✅ work on stock kernel; better picture with an optional setup; rear camera at 30 fps with a DKMS patch |
 | [Touchscreen misses taps on the couch (since fitting a screen protector)](issues/touchscreen-dead-spots.md) | ℹ️ grounding + screen protector |
 
 ### Boot & dual boot
@@ -63,6 +63,7 @@ fixes/
 ├── superseded/                             older Type Cover workarounds (sleep hook, login/resume resets) and the
 │                                           ucsi_acpi block that didn't fix USB-C charging, kept for reference
 ├── volume-rocker/                          intel-hid hold-repeat patch + DKMS install.sh
+├── rear-camera/                            ov8865: 30 fps above 1280x720 + fine gain steps, patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume
 ├── power-cap/                              battery-aware CPU power limits + battery clock cap (i3-10100Y): script, service, timer, udev rule + install.sh
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
@@ -89,4 +90,4 @@ sudo turbostat --quiet --show Bzy_MHz,PkgWatt,PkgTmp -i 2  # real clock, package
 ```
 
 ## License
-Scripts: [MIT](LICENSE). Write-ups: CC BY 4.0. The Clapper patch follows [Clapper's own licenses](setup/clapper/README.md#license) (GPL/LGPL).
+Scripts: [MIT](LICENSE). Write-ups: CC BY 4.0. The Clapper patch follows [Clapper's own licenses](setup/clapper/README.md#license) (GPL/LGPL). The camera patches follow [the projects they are for](setup/camera/intel-ipu3/README.md#licences).

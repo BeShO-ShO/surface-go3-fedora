@@ -1,0 +1,696 @@
+diff --git a/aiq/aiq_results.cpp b/aiq/aiq_results.cpp
+index c66d7b9..4372086 100644
+--- a/aiq/aiq_results.cpp
++++ b/aiq/aiq_results.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "aiq/aiq_results.h"
+ 
++#include <algorithm>
+ #include <algorithm>
+ 
+ #include <libcamera/base/log.h>
+@@ -286,10 +287,19 @@ void AiqResults::setSa(const ia_aiq_sa_results *sa)
+ 	}
+ 
+ 	if (sa->lsc_update) {
+-		std::copy_n(sa->channel_gr, lscGridSize, sa_.channel_gr);
+-		std::copy_n(sa->channel_gb, lscGridSize, sa_.channel_gb);
+-		std::copy_n(sa->channel_r, lscGridSize, sa_.channel_r);
+-		std::copy_n(sa->channel_b, lscGridSize, sa_.channel_b);
++		/*
++		 * The Surface Go 3's cameras are flipped horizontally in the
++		 * sensor, the tuning's shading tables are for the unflipped
++		 * picture: mirror them, or one side turns green or blue.
++		 */
++		auto mirror = [&](const auto *from, auto *to) {
++			for (uint32_t y = 0; y < sa_.height; y++)
++				std::reverse_copy(from + y * sa_.width, from + (y + 1) * sa_.width, to + y * sa_.width);
++		};
++		mirror(sa->channel_gr, sa_.channel_gr);
++		mirror(sa->channel_gb, sa_.channel_gb);
++		mirror(sa->channel_r, sa_.channel_r);
++		mirror(sa->channel_b, sa_.channel_b);
+ 	} else {
+ 		LOG(AIQResults, Debug) << "Not copying LSC tables.";
+ 	}
+diff --git a/ipu3.cpp b/ipu3.cpp
+index b6537f0..b023d4a 100644
+--- a/ipu3.cpp
++++ b/ipu3.cpp
+@@ -5,6 +5,8 @@
+  * ipu3.cpp - IPU3 Image Processing Algorithms
+  */
+ 
++#include <cstring>
++#include <cmath>
+ #include <dlfcn.h>
+ #include <libgen.h>
+ #include <stdint.h>
+@@ -29,6 +31,7 @@
+ #include "aic/aic.h"
+ #include "aiq/aiq.h"
+ #include "binary_data.h"
++#include "sweep_af.h"
+ 
+ namespace libcamera {
+ 
+@@ -38,6 +41,22 @@ LOG_DEFINE_CATEGORY(IPAIPU3)
+ 
+ namespace ipa::ipu3 {
+ 
++/* Advanced noise reduction weights, 3 planes of Gr, R, B, Gb: the defaults of the kernel's ipu3-tables.c */
++static const uint16_t kAnrWeights[12][16] = {
++	{ 166, 173, 149, 166, 161, 146, 145, 173, 145, 150, 141, 149, 145, 141, 142 },
++	{ 166, 173, 149, 165, 161, 145, 145, 173, 145, 150, 141, 149, 145, 141, 142 },
++	{ 166, 174, 149, 166, 162, 146, 146, 173, 145, 150, 141, 149, 145, 141, 142 },
++	{ 166, 173, 149, 165, 161, 145, 145, 173, 146, 150, 141, 149, 145, 141, 142 },
++	{ 141, 131, 140, 141, 144, 143, 144, 131, 143, 137, 140, 140, 144, 140, 141 },
++	{ 141, 131, 140, 141, 143, 143, 144, 131, 143, 137, 140, 140, 144, 140, 141 },
++	{ 141, 131, 141, 141, 144, 144, 144, 131, 143, 137, 140, 140, 144, 140, 141 },
++	{ 140, 131, 140, 141, 143, 143, 144, 131, 143, 137, 140, 140, 144, 140, 141 },
++	{ 184, 173, 188, 184, 182, 182, 181, 173, 182, 179, 182, 188, 181, 182, 180 },
++	{ 184, 173, 188, 184, 183, 182, 181, 173, 182, 178, 182, 188, 181, 182, 180 },
++	{ 184, 173, 188, 184, 182, 182, 181, 173, 182, 178, 182, 188, 181, 182, 181 },
++	{ 184, 172, 188, 184, 182, 182, 181, 173, 182, 178, 182, 188, 182, 182, 180 },
++};
++
+ class IPAIPU3 : public IPAIPU3Interface
+ {
+ public:
+@@ -65,6 +84,7 @@ private:
+ 			    const ControlInfoMap &sensorControls,
+ 			    ControlInfoMap *ipaControls);
+ 	void runAiq(unsigned int frame);
++	void flickerFreePair(double total, uint32_t &exposure);
+ 
+ 	void setControls(unsigned int frame);
+ 
+@@ -86,6 +106,19 @@ private:
+ 	uint32_t gainUnit_ = 16;
+ 	int32_t lensPosition_;
+ 
++	/* Own autofocus for the ov8865: Intel's does not find its peak */
++	bool useSweepAf_ = false;
++	SweepAf sweepAf_;
++	unsigned int afCells_ = 0;
++	/* shadow lift once the ov8865 is out of gain */
++	double maxLift_ = 1.0;
++	double lift_ = 1.0;
++	uint32_t gainStep_ = 1;
++	uint32_t lastGain_ = 0;
++	uint32_t pairGain_ = 0;
++	int lastPeriods_ = 0;
++	bool reduceNoise_ = false;
++
+ 	/* Intel AF library relies on timestamp to wait for lens movement */
+ 	uint64_t lensMovementStartTime_;
+ 
+@@ -263,6 +296,36 @@ int IPAIPU3::configure(const IPAConfigInfo &configInfo,
+ 
+ 	sensorInfo_ = configInfo.sensorInfo;
+ 
++	/*
++	 * The ov8865 driver reports a pixel rate that is too high for its line
++	 * length: measured, frames take 4 times (binned, 1632 wide) or twice
++	 * (full, 3264 wide) as long as computed from it. Correct it, so that
++	 * the AE, the flicker reduction and the AF work in real time units.
++	 */
++	/*
++	 * A fixed driver has the right line length for the full modes. Tell it
++	 * by its highest gain, 2047 (see updateControls).
++	 */
++	const auto itMaxGain = configInfo.sensorControls.find(V4L2_CID_ANALOGUE_GAIN);
++	const bool fixedDriver = itMaxGain != configInfo.sensorControls.end() &&
++				 itMaxGain->second.max().get<int32_t>() == 2047;
++	if (sensorInfo_.model == "ov8865") {
++		if (sensorInfo_.outputSize.width <= 1632)
++			sensorInfo_.pixelRate /= 4;
++		else if (!fixedDriver)
++			sensorInfo_.pixelRate /= 2;
++	}
++	/*
++	 * The ov5693 driver reports 167.68 MHz, but the frames take as long as
++	 * with 160 MHz, and the bands of 50 Hz lamps vanish at exposures that
++	 * are whole 10 ms at 160 MHz. 4 % off leaves bands that flip with
++	 * every frame, like interlacing.
++	 */
++	if (sensorInfo_.model == "ov5693" && sensorInfo_.pixelRate == 167680000)
++		sensorInfo_.pixelRate = 160000000;
++	IPAConfigInfo fixedInfo = configInfo;
++	fixedInfo.sensorInfo = sensorInfo_;
++
+ 	/*
+ 	 * Compute the sensor V4L2 controls to be used by the algorithms and
+ 	 * to be set on the sensor.
+@@ -288,7 +351,22 @@ int IPAIPU3::configure(const IPAConfigInfo &configInfo,
+ 
+ 	minGain_ = std::max(itGain->second.min().get<int32_t>(), 1);
+ 	maxGain_ = itGain->second.max().get<int32_t>();
++	/*
++	 * The ov8865 driver offers gains up to 2048 (16x) in steps of 128, but
++	 * at 2048 the sensor falls back to 8x: 1920 (15x) is the real maximum.
++	 * A fixed driver has steps of 1, up to 2047.
++	 */
++	gainStep_ = 1;
++	if (sensorInfo_.model == "ov8865" && maxGain_ != 2047) {
++		gainStep_ = 128;
++		maxGain_ = std::min(maxGain_, 1920u);
++	}
++	/* The same with the ov5693: linear up to 62 (3.9x), half of it from 64 on. */
++	if (sensorInfo_.model == "ov5693")
++		maxGain_ = std::min(maxGain_, 62u);
+ 	gain_ = maxGain_;
++	lastGain_ = 0;
++	lastPeriods_ = 0;
+ 
+ 	lensMovementStartTime_ = 0;
+ 	lensPosition_ = 0;
+@@ -301,13 +379,13 @@ int IPAIPU3::configure(const IPAConfigInfo &configInfo,
+ 		return ret;
+ 	}
+ 
+-	ret = aiqInputParams_.configure(configInfo);
++	ret = aiqInputParams_.configure(fixedInfo);
+ 	if (ret) {
+ 		LOG(IPAIPU3, Error) << "Failed to configure AiqInputParams";
+ 		return ret;
+ 	}
+ 
+-	ret = aic_.configure(configInfo);
++	ret = aic_.configure(fixedInfo);
+ 	if (ret) {
+ 		LOG(IPAIPU3, Error) << "Failed to configure the AIC";
+ 		return ret;
+@@ -344,6 +422,20 @@ int IPAIPU3::configure(const IPAConfigInfo &configInfo,
+ 	/* Upate the camera controls using the new sensor settings. */
+ 	updateControls(sensorInfo_, ctrls_, ipaControls);
+ 
++	const auto itFocus = lensCtrls_.find(V4L2_CID_FOCUS_ABSOLUTE);
++	useSweepAf_ = sensorInfo_.model == "ov8865" && itFocus != lensCtrls_.end();
++	if (useSweepAf_) {
++		double frameUs = static_cast<double>(sensorInfo_.minLineLength) *
++				 sensorInfo_.minFrameLength / (sensorInfo_.pixelRate / 1e6);
++		sweepAf_.configure(itFocus->second.max().get<int32_t>(), frameUs);
++		lensPosition_ = sweepAf_.position();
++
++		maxLift_ = 2.0;
++		lift_ = 1.0;
++	}
++
++	reduceNoise_ = sensorInfo_.model == "ov5693" || sensorInfo_.model == "ov8865";
++
+ 	resultsHistory_.reset();
+ 
+ 	return 0;
+@@ -411,6 +503,76 @@ void IPAIPU3::computeParams(const uint32_t frame, const uint32_t bufferId)
+ 	aic_.updateRuntimeParams(latestResults);
+ 	aic_.run(params);
+ 
++	/*
++	 * With the tuning's own values the advanced noise reduction leaves far
++	 * more grain than Windows does with the same tuning. Use the kernel's
++	 * default weights, and four times the strength, up to six times at the
++	 * highest gain: more smears skin. The colour noise reduction (XNR) is
++	 * at full strength, -2048 would be 1.0. The temporal one stays off as
++	 * in the tuning: it leaves trails and freezes the grain in place.
++	 */
++	if (reduceNoise_) {
++		auto &anr = params->acc_param.anr.transform;
++		double strength = 4.0 + 2.0 * (std::max(gain_, minGain_) - minGain_) /
++						std::max(maxGain_ - minGain_, 1u);
++		params->xnr3_dmem_params.blending.strength = -2047;
++		static_assert(sizeof(anr.color) == sizeof(kAnrWeights));
++		memcpy(anr.color, kAnrWeights, sizeof(anr.color));
++		/*
++		 * The ov8865 tuning has uneven strengths at higher gains: red
++		 * and blue up to twice the green, one green 0. Multiplied,
++		 * that leaves a comb pattern on soft edges, like interlacing.
++		 * Use the first green's for all, equal as in the kernel's
++		 * defaults, and a little less strength.
++		 */
++		if (useSweepAf_) {
++			strength *= 0.75;
++			for (unsigned int i = 0; i < 3; i++) {
++				auto &a = anr.alpha[i];
++				a.r = a.b = a.gb = a.gr;
++				auto &b = anr.beta[i];
++				b.beta_r = b.beta_b = b.beta_gb = b.beta_gr;
++			}
++		}
++		for (unsigned int i = 0; i < 3; i++) {
++			auto &a = anr.alpha[i];
++			a.gr = std::min<int>(a.gr * strength, 0x1ff);
++			a.r = std::min<int>(a.r * strength, 0x1ff);
++			a.b = std::min<int>(a.b * strength, 0x1ff);
++			a.gb = std::min<int>(a.gb * strength, 0x1ff);
++			auto &b = anr.beta[i];
++			b.beta_gr = std::min<int>(b.beta_gr * strength, 0x7ff);
++			b.beta_r = std::min<int>(b.beta_r * strength, 0x7ff);
++			b.beta_b = std::min<int>(b.beta_b * strength, 0x7ff);
++			b.beta_gb = std::min<int>(b.beta_gb * strength, 0x7ff);
++		}
++	}
++
++	if (useSweepAf_ && params->use.acc_gamma) {
++		/*
++		 * In dim light the exposure and the gain are at their limits
++		 * and the picture stays dark: towards the limit, brighten the
++		 * shadows with the gamma table, keeping white (Windows adds up
++		 * to 2x of digital gain there).
++		 */
++		double used = static_cast<double>(gain_) * exposure_ / (static_cast<double>(maxGain_) * maxExposure_);
++		double dim = std::clamp(4.0 * used - 3.0, 0.0, 1.0);
++		lift_ += (1.0 + (maxLift_ - 1.0) * dim - lift_) * 0.1;
++		constexpr int last = IPU3_UAPI_GAMMA_CORR_LUT_ENTRIES - 1;
++		uint16_t old[last + 1];
++		for (int i = 0; i <= last; i++)
++			old[i] = params->acc_param.gamma.gc_lut.lut[i];
++		for (int i = 0; i <= last; i++) {
++			double x = static_cast<double>(i) / last;
++			double at = last * x * lift_ / (1.0 + (lift_ - 1.0) * x);
++			int k = std::min(static_cast<int>(at), last - 1);
++			params->acc_param.gamma.gc_lut.lut[i] = old[k] + (old[k + 1] - old[k]) * (at - k);
++		}
++	}
++
++	afCells_ = params->acc_param.af.grid_cfg.width *
++		   params->acc_param.af.grid_cfg.height;
++
+ 	setControls(frame);
+ 
+ 	paramsComputed.emit(frame);
+@@ -459,17 +621,49 @@ void IPAIPU3::processStats(const uint32_t frame, const int64_t frameTimestamp,
+ 	if (!ctrlValue.isNone())
+ 		effectiveGain = ctrlValue.get<int32_t>();
+ 
++	if (useSweepAf_ && afCells_) {
++		/*
++		 * Per cell: the averages of the two AF filters' responses.
++		 * Their spread over the picture is the contrast: noise raises
++		 * all the cells alike, and drops out.
++		 */
++		const uint16_t *y = reinterpret_cast<const uint16_t *>(stats->af_raw_buffer.y_table);
++		double sum = 0, squares = 0;
++		for (unsigned int i = 0; i < afCells_; i++) {
++			sum += y[2 * i];
++			squares += static_cast<double>(y[2 * i]) * y[2 * i];
++		}
++		double mean = sum / afCells_;
++		double contrast = std::sqrt(std::max(squares / afCells_ - mean * mean, 0.0));
++		int position = sweepAf_.position();
++		bool done = sweepAf_.process(contrast,
++					     static_cast<double>(effectiveExpo) * effectiveGain);
++		LOG(IPAIPU3, Debug) << "AFSWEEP " << frame << " lens " << position
++				    << " y1 " << contrast << " y2 " << mean
++				    << (sweepAf_.scanning() ? " scan" : " hold")
++				    << " exp " << exposure_ << " gain " << gain_ << "/" << maxGain_
++				    << " eff " << effectiveExpo << "/" << effectiveGain;
++		if (done)
++			LOG(IPAIPU3, Info) << "Focused: lens " << sweepAf_.position()
++					   << ", contrast " << sweepAf_.reference();
++	}
++
+ 	auto pred = [effectiveExpo, effectiveGain] (aiq::AiqResults& result) {
+ 		ia_aiq_exposure_sensor_parameters* sensorExposure =
+ 			result.ae()->exposures[0].sensor_exposure;
+ 
+-		return (effectiveExpo == sensorExposure->coarse_integration_time ||
+-			effectiveGain == sensorExposure->analog_gain_code_global);
++		/* both: with either, a steady gain matches the wrong exposure */
++		return effectiveExpo == sensorExposure->coarse_integration_time &&
++		       effectiveGain == sensorExposure->analog_gain_code_global;
+ 	};
+ 
+ 	aiq::AiqResults& latestResults = resultsHistory_.latest();
+ 	aiq::AiqResults& aeMatchedResults = resultsHistory_.searchBackward(pred, latestResults);
+ 
++	LOG(IPAIPU3, Debug) << "AET " << frame << " set " << exposure_ << "/" << gain_
++			    << " eff " << effectiveExpo << "/" << effectiveGain
++			    << " lift " << lift_ << " matched " << (aeMatchedResults.ae()->exposures[0].sensor_exposure->coarse_integration_time == effectiveExpo);
++
+ 	aiq::AiqResults combinedResults = latestResults;
+ 	combinedResults.setAe(aeMatchedResults.ae());
+ 
+@@ -485,6 +679,61 @@ void IPAIPU3::processStats(const uint32_t frame, const int64_t frameTimestamp,
+ 	metadataReady.emit(frame, ctrls);
+ }
+ 
++/*
++ * Find a gain step and an exposure near a multiple of 10 ms for the wanted
++ * exposure * gain. Being a few percent too bright or dark is invisible, bands
++ * are not: leaves things as they are only if none is within 8 %, in bright light. Keeps the last pair while it fits, so that noise doesn't switch it.
++ */
++void IPAIPU3::flickerFreePair(double total, uint32_t &exposure)
++{
++	const double period = 10000.0 * (sensorInfo_.pixelRate / 1e6) / sensorInfo_.minLineLength;
++	const int maxPeriods = static_cast<int>(maxExposure_ / period);
++	const int wanted = static_cast<int>(std::lround(exposure_ / period));
++	if (exposure_ < 0.9 * period || maxPeriods < 1) {
++		lastPeriods_ = 0;
++		return;
++	}
++
++	auto fit = [&](uint32_t gain, int periods, double &off) {
++		off = std::clamp(total / gain / period - periods, -0.12, 0.12);
++		return std::min<uint32_t>(std::lround((periods + off) * period), maxExposure_);
++	};
++
++	double off;
++	if (lastPeriods_ && std::abs(lastPeriods_ - wanted) <= 2) {
++		uint32_t e = fit(pairGain_, lastPeriods_, off);
++		if (std::abs(e * pairGain_ / total - 1.0) < 0.015) {
++			exposure = e;
++			lastGain_ = pairGain_;
++			return;
++		}
++	}
++
++	double best = 1e9, bestError = 1.0;
++	uint32_t bestExposure = 0, bestGain = 0;
++	int bestPeriods = 0;
++	for (int k = std::max(1, wanted - 2); k <= std::min(maxPeriods, wanted + 2); k++) {
++		for (uint32_t g = gainStep_; g <= maxGain_; g += gainStep_) {
++			uint32_t e = fit(g, k, off);
++			double error = std::abs(static_cast<double>(e) * g / total - 1.0);
++			double cost = error + 0.05 * std::abs(off) + 0.005 * std::abs(k - wanted);
++			if (cost < best) {
++				best = cost;
++				bestError = error;
++				bestExposure = e;
++				bestGain = g;
++				bestPeriods = k;
++			}
++		}
++	}
++	lastPeriods_ = 0;
++	if (bestError > 0.08)
++		return;
++	exposure = bestExposure;
++	lastGain_ = pairGain_ = bestGain;
++	lastPeriods_ = bestPeriods;
++}
++
+ void IPAIPU3::runAiq([[maybe_unused]] unsigned int frame)
+ {
+ 	/* Run algorithms into/using this context structure */
+@@ -499,6 +748,30 @@ void IPAIPU3::runAiq([[maybe_unused]] unsigned int frame)
+ 
+ 	exposure_ = latestResults.ae()->exposures[0].sensor_exposure->coarse_integration_time;
+ 	gain_ = latestResults.ae()->exposures[0].sensor_exposure->analog_gain_code_global;
++	if (gainStep_ > 1) {
++		/*
++		 * The driver rounds the gain to its steps. Take the step above
++		 * the wanted gain, and shorten the exposure to match; keep the
++		 * step while it still fits, and tell the AE what is really set.
++		 * Under 50 Hz lamps only exposures of whole 10 ms are free of
++		 * moving bands: if a gain step fits one of those (give or take
++		 * a tenth), use that pair instead.
++		 */
++		auto &result = latestResults.ae()->exposures[0];
++		uint32_t wanted = std::clamp(gain_, minGain_, maxGain_);
++		if (lastGain_ < wanted || lastGain_ - wanted >= gainStep_ * 3 / 2)
++			lastGain_ = std::min((wanted + gainStep_ - 1) / gainStep_ * gainStep_, maxGain_);
++		double ratio = static_cast<double>(wanted) / lastGain_;
++		uint32_t exposure = std::max<uint32_t>(std::lround(exposure_ * ratio), minExposure_);
++		flickerFreePair(static_cast<double>(exposure_) * wanted, exposure);
++		result.exposure->analog_gain *= static_cast<float>(lastGain_) / gain_;
++		result.exposure->exposure_time_us = std::lround(static_cast<double>(result.exposure->exposure_time_us) * exposure / exposure_);
++		exposure_ = exposure;
++		gain_ = lastGain_;
++		result.sensor_exposure->analog_gain_code_global = gain_;
++		result.sensor_exposure->coarse_integration_time = exposure_;
++	}
++
+ 
+ 	/*
+ 	 * Af algorithm compares the timestamp of start of the lens movement and
+@@ -506,12 +779,13 @@ void IPAIPU3::runAiq([[maybe_unused]] unsigned int frame)
+ 	 * position should be produced.
+ 	 * \todo use the lens movement start time reported by the pipeline handler.
+ 	 */
+-	if (lensPosition_ != latestResults.af()->next_lens_position) {
++	if (!useSweepAf_ && lensPosition_ != latestResults.af()->next_lens_position) {
+ 		utils::time_point time = utils::clock::now();
+ 		uint64_t usecs = std::chrono::duration_cast<std::chrono::microseconds>(time.time_since_epoch()).count();
+ 		lensMovementStartTime_ = usecs;
+ 	}
+-	lensPosition_ = latestResults.af()->next_lens_position;
++	lensPosition_ = useSweepAf_ ? sweepAf_.position()
++				    : latestResults.af()->next_lens_position;
+ }
+ 
+ void IPAIPU3::setControls(unsigned int frame)
+diff --git a/sweep_af.h b/sweep_af.h
+new file mode 100644
+index 0000000..3dcc41e
+--- /dev/null
++++ b/sweep_af.h
+@@ -0,0 +1,247 @@
++/* SPDX-License-Identifier: Apache-2.0 */
++/*
++ * sweep_af.h - contrast autofocus on the IPU3's AF filter statistics: climb in
++ * small steps from the lens' current position, with a full sweep if there is no
++ * slope to follow, then hold until the scene changes
++ */
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <vector>
++
++class SweepAf
++{
++public:
++	void configure(int max, double frameUs)
++	{
++		max_ = max;
++		/* lens and pipeline delay: at least 2 frames, and 90 ms */
++		hold_ = std::max(2, static_cast<int>(std::ceil(90000 / frameUs)));
++		interval_ = static_cast<int>(1000000 / frameUs);
++		state_ = Start;
++		steady_ = waited_ = changed_ = 0;
++		repeated_ = false;
++		lastExposure_ = 0;
++		wait_ = std::max(8, static_cast<int>(500000 / frameUs));
++		position_ = 440 * max / 1023;
++	}
++
++	int position() const { return position_; }
++	double reference() const { return reference_; }
++	bool scanning() const { return state_ != Hold; }
++
++	/*
++	 * One call per frame, with the frame's total exposure (time x gain);
++	 * true when a sweep has just finished.
++	 */
++	bool process(double metric, double exposure)
++	{
++		/* the statistics jump while the AE settles: no sweep then */
++		steady_ = std::abs(exposure - lastExposure_) <= 0.02 * lastExposure_
++				? steady_ + 1 : 0;
++		lastExposure_ = exposure;
++		if (wait_ > 0) {
++			wait_--;
++			return false;
++		}
++
++		switch (state_) {
++		case Start:
++			if (steady_ < hold_ + 2 && ++waited_ < interval_)
++				return false;
++			waited_ = 0;
++			sweepExposure_ = exposure;
++			points_.clear();
++			/* most scenes are sharp around a third of the range */
++			direction_ = position_ > max_ * 7 / 20 ? -1 : 1;
++			turned_ = false;
++			origin_ = position_;
++			state_ = Climb;
++			/* the lens is in place: measure at once */
++			[[fallthrough]];
++		case Climb:
++			points_.push_back({ position_, metric });
++			if (climb())
++				break;
++			if (!slope()) {
++				/* no picture is sharp at the very ends of the range */
++				plan(step(), max_ - step(), step());
++				state_ = Coarse;
++				break;
++			}
++			peak();
++			state_ = Settle;
++			break;
++		case Coarse:
++		case Fine:
++			points_.push_back({ position_, metric });
++			if (++index_ < steps_.size() && !(state_ == Coarse && passed())) {
++				position_ = steps_[index_];
++				break;
++			}
++			if (state_ == Coarse) {
++				best();
++				plan(position_ - step() * 2 / 3, position_ + step() * 2 / 3,
++				     step() / 3);
++				state_ = Fine;
++				break;
++			}
++			fit();
++			state_ = Settle;
++			break;
++		case Settle:
++			if (std::abs(exposure - sweepExposure_) > 0.15 * sweepExposure_ &&
++			    !repeated_) {
++				repeated_ = true;
++				state_ = Start;
++				return false;
++			}
++			repeated_ = false;
++			reference_ = smooth_ = metric;
++			changed_ = 0;
++			state_ = Hold;
++			wait_ = interval_ / 3;
++			return true;
++		case Hold:
++			smooth_ += (metric - smooth_) * 0.4;
++			if (std::abs(smooth_ - reference_) > 0.35 * reference_)
++				changed_++;
++			else
++				changed_ = 0;
++			if (changed_ > hold_ + 1)
++				state_ = Start;
++			return false;
++		}
++
++		wait_ = hold_;
++		return false;
++	}
++
++private:
++	enum State { Start, Climb, Coarse, Fine, Settle, Hold };
++	struct Point { int position; double metric; };
++
++	void plan(int from, int to, int step)
++	{
++		steps_.clear();
++		points_.clear();
++		for (int p = std::max(from, 0); p <= std::min(to, max_); p += step)
++			steps_.push_back(p);
++		index_ = 0;
++		position_ = steps_[0];
++	}
++
++	int step() const { return max_ / 11; }
++	int climbStep() const { return max_ / 14; }
++
++	/* move the lens on towards more contrast; false when the peak is passed */
++	bool climb()
++	{
++		double top = 0;
++		for (const Point &p : points_)
++			top = std::max(top, p.metric);
++		/* nothing to follow yet, far from the focus: go faster */
++		bool flat = points_.size() > 2 && !slope(0.9);
++		int next = position_ + direction_ * climbStep() * (flat ? 2 : 1);
++		bool falling = points_.back().metric < 0.85 * top;
++		if (points_.size() > 1 && (falling || next < climbStep() || next > max_ - climbStep())) {
++			if (turned_)
++				return false;
++			/* a rise before the fall: the peak is between them */
++			if (falling && points_.front().metric < 0.85 * top)
++				return false;
++			turned_ = true;
++			direction_ = -direction_;
++			next = origin_ + direction_ * climbStep();
++		}
++		if (next < 0 || next > max_ || points_.size() > 16)
++			return false;
++		position_ = next;
++		return true;
++	}
++
++	/* enough contrast change along the climb to trust its peak? */
++	bool slope(double limit = 0.7) const
++	{
++		auto by = [](const Point &a, const Point &b) { return a.metric < b.metric; };
++		auto ends = std::minmax_element(points_.begin(), points_.end(), by);
++		return ends.first->metric < limit * ends.second->metric;
++	}
++
++	/* the peak from the best point of the climb and its neighbours */
++	void peak()
++	{
++		best();
++		int centre = position_;
++		std::vector<Point> near;
++		for (const Point &p : points_)
++			if (std::abs(p.position - centre) <= climbStep())
++				near.push_back(p);
++		std::sort(near.begin(), near.end(), [](const Point &a, const Point &b) {
++			return a.position < b.position;
++		});
++		points_ = near;
++		fit();
++	}
++
++	/* two points in a row well below the best one: the peak is behind */
++	bool passed() const
++	{
++		size_t n = points_.size();
++		if (n < 4)
++			return false;
++		auto by = [](const Point &a, const Point &b) { return a.metric < b.metric; };
++		double top = std::max_element(points_.begin(), points_.end(), by)->metric;
++		double low = std::min_element(points_.begin(), points_.end(), by)->metric;
++		/* below the first points too, or it may still be ahead */
++		double limit = std::min(top - 0.6 * (top - low), 0.8 * top);
++		return points_[n - 1].metric < limit && points_[n - 2].metric < limit &&
++		       std::max_element(points_.begin(), points_.end(), by) != points_.begin();
++	}
++
++	/* the top of a parabola through the fine points, against noise */
++	void fit()
++	{
++		best();
++		double c = position_, n = points_.size();
++		double s1 = 0, s2 = 0, s3 = 0, s4 = 0, m0 = 0, m1 = 0, m2 = 0;
++		for (const Point &p : points_) {
++			double x = (p.position - c) / step(), x2 = x * x;
++			s1 += x; s2 += x2; s3 += x2 * x; s4 += x2 * x2;
++			m0 += p.metric; m1 += x * p.metric; m2 += x2 * p.metric;
++		}
++		double d = s4 * (s2 * n - s1 * s1) - s3 * (s3 * n - s1 * s2) +
++			   s2 * (s3 * s1 - s2 * s2);
++		if (n < 3 || std::abs(d) < 1e-9)
++			return;
++		double a = (m2 * (s2 * n - s1 * s1) - s3 * (m1 * n - s1 * m0) +
++			    s2 * (m1 * s1 - s2 * m0)) / d;
++		double b = (s4 * (m1 * n - m0 * s1) - m2 * (s3 * n - s1 * s2) +
++			    s2 * (s3 * m0 - m1 * s2)) / d;
++		if (a >= 0)
++			return;
++		position_ = std::clamp(static_cast<int>(std::lround(c - b / (2 * a) * step())),
++				       points_.front().position, points_.back().position);
++	}
++
++	void best()
++	{
++		position_ = std::max_element(points_.begin(), points_.end(),
++					     [](const Point &a, const Point &b) {
++						     return a.metric < b.metric;
++					     })->position;
++	}
++
++	State state_ = Start;
++	std::vector<int> steps_;
++	std::vector<Point> points_;
++	size_t index_ = 0;
++	int max_ = 1023, position_ = 0, hold_ = 4, wait_ = 0, interval_ = 60, changed_ = 0;
++	int steady_ = 0, waited_ = 0;
++	bool repeated_ = false, turned_ = false;
++	int direction_ = 1, origin_ = 0;
++	double lastExposure_ = 0, sweepExposure_ = 0;
++	double reference_ = 0, smooth_ = 0;
++};

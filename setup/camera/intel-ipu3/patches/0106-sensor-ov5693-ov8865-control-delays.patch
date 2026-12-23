@@ -1,0 +1,38 @@
+Subject: libcamera: sensor: Add the control delays of the ov5693 and ov8865
+
+Without them libcamera assumes 2 frames for the exposure and 1 for the gain.
+Measured on a Surface Go 3, swapping exposure and gain at a constant product:
+the gain takes 2 frames as well, and every swap gave one frame of half or
+nearly double the brightness.
+
+---
+--- a/src/libcamera/sensor/camera_sensor_properties.cpp
++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
+@@ -425,7 +425,12 @@
+ 				 * Rolling Bar".
+ 				 */
+ 			},
+-			.sensorDelays = { },
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
+ 		} },
+ 		{ "ov64a40", {
+ 			.unitCellSize = { 1008, 1008 },
+@@ -483,7 +488,12 @@
+ 				 * 5: "Color squares with rolling bar"
+ 				 */
+ 			},
+-			.sensorDelays = { },
++			.sensorDelays = {
++				.exposureDelay = 2,
++				.gainDelay = 2,
++				.vblankDelay = 2,
++				.hblankDelay = 2
++			},
+ 		} },
+ 		{ "ov9281", {
+ 			.unitCellSize = { 3000, 3000 },

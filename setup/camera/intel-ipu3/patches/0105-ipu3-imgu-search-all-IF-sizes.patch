@@ -1,0 +1,11 @@
+--- a/src/libcamera/pipeline/ipu3/imgu.cpp
++++ b/src/libcamera/pipeline/ipu3/imgu.cpp
+@@ -420,6 +420,8 @@
+ 	unsigned int minIfHeight = std::max(in.height - ImgUDevice::kIFMaxCropHeight,
+ 					    ImgUDevice::kIFMaxCropHeight);
+ 	while (ifWidth >= minIfWidth) {
++		/* Try all the heights for each width, not only for the first. */
++		ifHeight = utils::alignUp(in.height, ImgUDevice::kIFAlignHeight);
+ 		while (ifHeight >= minIfHeight) {
+ 			Size iif{ ifWidth, ifHeight };
+ 			calculateBDS(pipe, iif, gdc, sf);

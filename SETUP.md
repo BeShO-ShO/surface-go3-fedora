@@ -73,7 +73,7 @@ Other commands: `bash setup/setup.sh --list` (what's done), `bash setup/setup.sh
 |---|---|
 | Look | `bash setup/theme/restore-stock.sh`, log out and in |
 | Patched Clapper | `flatpak uninstall --user com.github.rafostar.Clapper//local` |
-| A DKMS driver | the remove line at the top of `fixes/hid-multitouch/install.sh` / `fixes/volume-rocker/install.sh` |
+| A DKMS driver | the remove line at the top of `fixes/hid-multitouch/install.sh` / `fixes/volume-rocker/install.sh` / `fixes/rear-camera/install.sh` |
 | HID-BPF fix | `bash fixes/hid-bpf/uninstall.sh` |
 | rEFInd `.sbat` fix | `sudo sh fixes/refind/undo-sbatfix.sh` |
 | Patched rEFInd (boot indicator) | `sudo bash fixes/refind/install-efi.sh /usr/share/rEFInd/refind/refind_x64.efi` (stock rEFInd, `.sbat` fix kept) |

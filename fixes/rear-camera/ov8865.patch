@@ -1,0 +1,40 @@
+--- a/ov8865.c
++++ b/ov8865.c
+@@ -1908,6 +1908,7 @@
+ static int ov8865_mode_configure(struct ov8865_sensor *sensor,
+ 				 const struct ov8865_mode *mode, u32 mbus_code)
+ {
++	unsigned int hts;
+ 	int ret;
+ 
+ 	/* Output Size X */
+@@ -1924,11 +1925,18 @@
+ 
+ 	/* Horizontal Total Size */
+ 
+-	ret = ov8865_write(sensor, OV8865_HTS_H_REG, OV8865_HTS_H(mode->hts));
++	/*
++	 * Without binning the sensor reads two pixels per SCLK cycle, and the
++	 * register counts SCLK cycles: program half of the length in pixels,
++	 * or the frame rate is half of what the pixel rate and HTS promise.
++	 */
++	hts = mode->pll2_binning ? mode->hts : mode->hts / 2;
++
++	ret = ov8865_write(sensor, OV8865_HTS_H_REG, OV8865_HTS_H(hts));
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = ov8865_write(sensor, OV8865_HTS_L_REG, OV8865_HTS_L(mode->hts));
++	ret = ov8865_write(sensor, OV8865_HTS_L_REG, OV8865_HTS_L(hts));
+ 	if (ret)
+ 		return ret;
+ 
+@@ -2528,7 +2536,7 @@
+ 
+ 	/* Gain */
+ 
+-	v4l2_ctrl_new_std(handler, ops, V4L2_CID_ANALOGUE_GAIN, 128, 2048, 128,
++	v4l2_ctrl_new_std(handler, ops, V4L2_CID_ANALOGUE_GAIN, 128, 2047, 1,
+ 			  128);
+ 
+ 	/* White Balance */
