@@ -40,6 +40,7 @@ Status: ✅ fixed / worked around · ⚠️ open · ℹ️ not a bug
 |---|---|
 | [rEFInd dark theme, Windows black-screen handoff, shim `.sbat` warning, backup/restore, no sign of which OS will boot](issues/refind-dual-boot.md) | ✅ / ✅ patched rEFInd |
 | [Clock 11 h off after dual boot](issues/dual-boot-clock.md) | ✅ (+ Windows `.reg` file) |
+| [No way back after a bad update: snapshot of `/` before every package change](issues/snapshots.md) | ✅ snapper + dnf5 hook (full rollback untested) |
 | [Fedora 44 → 45 upgrade notes (GNOME 51 extension API breaks)](issues/fedora45-upgrade.md) | ✅ |
 
 ### Desktop
@@ -67,6 +68,7 @@ fixes/
 ├── rear-camera/                            ov8865: 30 fps above 1280x720 + fine gain steps, patch + DKMS install.sh
 ├── rotate/                                 restart iio-sensor-proxy after resume
 ├── power-cap/                              battery-aware CPU power limits + battery clock cap (i3-10100Y): script, service, timer, udev rule + install.sh
+├── snapshots/                              btrfs snapshot of / before every dnf / GNOME Software change + install.sh
 ├── windows-clock/                          .reg files: make Windows keep the RTC in UTC
 ├── touchup/                                TouchUp patches (Dash to Dock v110 + rotation, Waydroid bottom edge) + apply.sh
 ├── dash-to-dock/                           Dash to Dock: dock stuck visible after rotation (upstream PR #2796) + apply.sh

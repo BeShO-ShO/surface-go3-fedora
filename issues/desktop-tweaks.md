@@ -108,6 +108,11 @@ Extensions cost only ~0.5–1 s of the login (measured with `disable-user-extens
   reverse-DNS name, which then shows up in every journal line.
 - zram swap with zstd instead of the default lzo-rle: `/etc/systemd/zram-generator.conf` with
   `compression-algorithm = zstd`.
+- Swap tuned for zram: `/etc/sysctl.d/99-zram.conf` with `vm.swappiness = 100` and `vm.page-cluster = 0`.
+  GNOME's Performance mode (tuned `throughput-performance`) sets swappiness 10, meant for swap on a disk.
+  Measured in a memory-limited test (1.2 GB limit, 1 GB idle memory + 500 MB of files in use, 2 runs each):
+  SSD reads 920 → ~676 MB and the active task 5–10 % faster, but going back to the idle memory took
+  0.52 → 0.58 s. 150 was no better than 100. No difference expected while memory is free.
 - Disabled `NetworkManager-wait-online` (~6 s of boot, nothing here needs it) and `ModemManager` (no modem).
 - Journal capped with `SystemMaxUse=200M` in `/etc/systemd/journald.conf.d/`.
 

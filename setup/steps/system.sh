@@ -1,6 +1,6 @@
 #!/bin/bash
 # System base: updates, RPM Fusion + full codecs + Intel VA-API, Chrome, Tailscale, tools the other
-# steps need, zram/journal/services, hostname, RTC in UTC, GRUB timeout 1 s.
+# steps need, zram/journal/services, snapshots before package changes, hostname, RTC in UTC, GRUB timeout 1 s.
 set -euo pipefail
 source "$(dirname "$0")/../lib.sh"
 
@@ -46,12 +46,18 @@ flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.f
 
 say "zram with zstd, journal capped at 200 MB, one-word LAN names via router DNS, unneeded services off"
 SUDO install -m 0644 "$FILES/etc/zram-generator.conf" /etc/systemd/zram-generator.conf
+# swappiness 100 instead of tuned's 10, since swap is compressed RAM (issues/desktop-tweaks.md)
+SUDO install -m 0644 "$FILES/etc/zram-sysctl.conf" /etc/sysctl.d/99-zram.conf
+SUDO sysctl -q -p /etc/sysctl.d/99-zram.conf
 SUDO install -D -m 0644 "$FILES/etc/journald-size.conf" /etc/systemd/journald.conf.d/size.conf
 # one-word LAN names (the NAS) go to the router DNS, so Files > Network can open them
 SUDO install -D -m 0644 "$FILES/etc/resolved-single-label.conf" /etc/systemd/resolved.conf.d/single-label.conf
 SUDO systemctl restart systemd-resolved
 SUDO systemctl disable --now NetworkManager-wait-online.service ModemManager.service 2>/dev/null || true
 SUDO systemctl restart systemd-journald
+
+say "Snapshot of / before every package change, newest 5 kept (issues/snapshots.md)"
+SUDO bash "$FIXES/snapshots/install.sh"
 
 say "Hostname: $(answer hostname)"
 SUDO hostnamectl set-hostname "$(answer hostname)"
